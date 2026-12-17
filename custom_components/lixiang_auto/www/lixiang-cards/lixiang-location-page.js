@@ -125,6 +125,18 @@ const STYLE = `
           margin:-20.5px 0 0 -13.5px; pointer-events:none;
           filter:drop-shadow(0 2px 4px rgba(0,0,0,.55)); }
   .puck { z-index:4; }
+  .tiles { will-change:transform; }
+  /* ★ v1.8.3 轨迹点气泡（地址）*/
+  .trkpop { position:absolute; z-index:9; max-width:min(84%,300px); padding:9px 12px;
+            background:rgba(26,30,36,.95); color:#fff; border-radius:11px;
+            font-size:12.5px; line-height:1.45; pointer-events:none; opacity:0;
+            transition:opacity .14s, left .1s, top .1s; transform:translate(-50%,-100%);
+            box-shadow:0 6px 22px rgba(0,0,0,.35); }
+  .trkpop.on { opacity:1; }
+  .trkpop:after { content:""; position:absolute; left:50%; bottom:-6px; margin-left:-6px;
+            border:6px solid transparent; border-top-color:rgba(26,30,36,.95); border-bottom:0; }
+  .trkpop .ad { display:block; margin-top:4px; color:#C3CCD6; font-size:11.5px;
+            word-break:break-all; }
   .puck svg, #simcar svg { width:27px; height:41px; display:block; }
   .mapctl { position:absolute; right:12px; bottom:12px; display:flex;
             flex-direction:column; gap:6px; z-index:5; }
@@ -168,6 +180,7 @@ const STYLE = `
              pointer-events:none; z-index:3; display:none; }
   #trackcv.on { display:block; }
   #simcar { z-index:7; display:none; }
+  #simcar svg { transform-origin:50% 50%; }
   #simcar.on { display:block; }
   /* 轨迹顶栏：时段 + 关闭 */
   .trk-hd { position:absolute; left:14px; right:14px; top:14px; z-index:8;
@@ -343,8 +356,7 @@ class LixiangLocationPage extends HTMLElement {
     while (this.firstChild) this.removeChild(this.firstChild);
     // ★ v1.8.1 自绘俯视车形：车身 / 前挡风 / 后窗 / 车顶，白描边保证深色卫星图上可辨
     const CAR = `<svg viewBox="0 0 34 52" xmlns="http://www.w3.org/2000/svg">
-      <rect x="5.4" y="1.6" width="23.2" height="48.8" rx="7"
-            fill="#3A3F49" stroke="#1F242B" stroke-width="1.6"/>
+      <rect x="5.4" y="1.6" width="23.2" height="48.8" rx="7" fill="#3A3F49"/>
       <path d="M10.9 13.4h12.2l-.9-3.7c-.34-1.3-1.42-2.2-2.74-2.2h-4.9c-1.32 0-2.4.9-2.74 2.2z"
             fill="#CBD9E8"/>
       <path d="M10.9 37.2h12.2l-.9 3.7c-.34 1.3-1.42 2.2-2.74 2.2h-4.9c-1.32 0-2.4-.9-2.74-2.2z"
@@ -387,6 +399,7 @@ class LixiangLocationPage extends HTMLElement {
         </div>
         <canvas id="trackcv"></canvas>
         <div id="simcar" aria-hidden="true">${CAR}</div>
+        <div class="trkpop" id="trkpop"></div>
         <div class="trk-hd" id="trk-hd">
           <div class="x" id="trk-x" role="button" tabindex="0" aria-label="退出轨迹">
             <img src="${__iconBase}/ic_home_return_left.webp"
@@ -547,6 +560,15 @@ class LixiangLocationPage extends HTMLElement {
     else if (addrState && !/^\d+$/.test(String(addrState))) addrEl.textContent = String(addrState);
     else if (la != null && lo != null) addrEl.textContent = `坐标 ${Number(la).toFixed(4)}, ${Number(lo).toFixed(4)}`;
     else addrEl.textContent = "地址不可用";
+    // ★ v1.8.3：车辆位置也给「由小到大」的中文地址（逆地理）
+    if (la != null && lo != null) {
+      const [glat, glon] = this._wgs2gcj(Number(la), Number(lo));
+      const tag = glat + "," + glon;
+      this._addrTag = tag;
+      this._revGeo(glat, glon).then((ad) => {
+        if (ad && this._addrTag === tag && addrEl) addrEl.textContent = ad;
+      });
+    }
 
     // 距离（本机到车；浏览器定位不可用时隐藏）
     const distEl = q("#v-dist");
@@ -741,50 +763,101 @@ class LixiangLocationPage extends HTMLElement {
     this._drawMap();
     if (!box.dataset.wired) {
       box.dataset.wired = "1";
-      // 拖拽平移
-      let sx = 0, sy = 0, ox = 0, oy = 0, drag = false;
+      /* ★ v1.8.3 交互重写
+         ① 单指拖动方向修正（跟手：原来 px = ox + sx - x，反了 180°）
+         ② 双指捏合改成「tiles 整体 transform 缩放」，move 期间不重建瓦片 →
+            真正跟手、不掉帧；松手才落定到整数级别并重绘
+         ③ 双指同时可平移（捏合中点位移 = 地图位移）
+      */
+      let mode = null;                 // 'pan' | 'pinch'
+      let sx = 0, sy = 0, ox = 0, oy = 0;
+      let d0 = 1, m0x = 0, m0y = 0, zf = 16, ratio = 1, dmx = 0, dmy = 0;
+      const _tiles = () => this.querySelector("#tiles");
+      const _wrapSize = () => {
+        const w = this.querySelector("#mapwrap");
+        return [w.clientWidth || 420, w.clientHeight || 646];
+      };
+      // ★ v1.8.3：瓦片、轨迹层、车模三者用同一个 transform，捏合时才不会互相漂移
+      const _syncEls = () => [
+        this.querySelector("#tiles"), this.querySelector("#trackcv"),
+        this.querySelector("#simcar"), this.querySelector("#puck"),
+      ].filter(Boolean);
+      const applyT = () => {
+        const [W, H] = _wrapSize();
+        const o = (W / 2 + (this._map.px || 0)) + "px " + (H / 2 + (this._map.py || 0)) + "px";
+        const tr = `translate(${dmx.toFixed(1)}px, ${dmy.toFixed(1)}px) scale(${ratio.toFixed(4)})`;
+        // 以「车辆所在点」为缩放原点：车模在缩放中不会飞出去
+        _syncEls().forEach((el) => { el.style.transformOrigin = o; el.style.transform = tr; });
+      };
+      const clearT = () => {
+        _syncEls().forEach((el) => { el.style.transform = ""; el.style.transformOrigin = ""; });
+      };
       const down = (e) => {
-        // ★ v1.8.1 双指捏合：记下初始指距与当前级别，move 里按 log2 比例换算
-        if (e.touches && e.touches.length === 2) {
-          drag = false;
-          this._pinch = {
-            d: Math.hypot(e.touches[0].clientX - e.touches[1].clientX,
-                          e.touches[0].clientY - e.touches[1].clientY),
-            zf: this._map.z,
-          };
+        const ts = e.touches;
+        if (ts && ts.length >= 2) {
+          mode = "pinch"; this._pinch = true;
+          d0 = Math.hypot(ts[0].clientX - ts[1].clientX,
+                          ts[0].clientY - ts[1].clientY) || 1;
+          m0x = (ts[0].clientX + ts[1].clientX) / 2;
+          m0y = (ts[0].clientY + ts[1].clientY) / 2;
+          zf = this._map.z; ox = this._map.px || 0; oy = this._map.py || 0;
+          ratio = 1; dmx = 0; dmy = 0;
+          box.classList.add("grabbing");
           e.preventDefault(); return;
         }
-        drag = true; box.classList.add("grabbing");
-        const p = e.touches ? e.touches[0] : e;
-        sx = p.clientX; sy = p.clientY; ox = this._map.px || 0; oy = this._map.py || 0;
+        const p = ts ? ts[0] : e;
+        mode = "pan"; sx = p.clientX; sy = p.clientY;
+        ox = this._map.px || 0; oy = this._map.py || 0;
+        box.classList.add("grabbing");
         e.preventDefault();
       };
       const move = (e) => {
-        if (e.touches && e.touches.length === 2 && this._pinch) {
-          const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX,
-                               e.touches[0].clientY - e.touches[1].clientY);
-          if (this._pinch.d > 8 && d > 8) {
-            const zc = Math.max(3, Math.min(18,
-                       this._pinch.zf + Math.log2(d / this._pinch.d)));
-            const zi = Math.round(zc);
-            if (zi !== this._map.z) { this._map.z = zi; this._drawMap(); }
-          }
+        const ts = e.touches;
+        if (mode === "pinch") {
+          if (!ts || ts.length < 2) return;
+          const d = Math.hypot(ts[0].clientX - ts[1].clientX,
+                               ts[0].clientY - ts[1].clientY) || 1;
+          const zWant = Math.max(3, Math.min(18, zf + Math.log2(d / d0)));
+          ratio = Math.pow(2, zWant - zf);
+          dmx = (ts[0].clientX + ts[1].clientX) / 2 - m0x;
+          dmy = (ts[0].clientY + ts[1].clientY) / 2 - m0y;
+          applyT();
           e.preventDefault(); return;
         }
-        if (!drag) return;
-        const p = e.touches ? e.touches[0] : e;
-        this._map.px = ox + (sx - p.clientX);
-        this._map.py = oy + (sy - p.clientY);
+        if (mode !== "pan") return;
+        const p = ts ? ts[0] : e;
+        this._map.px = ox + (p.clientX - sx);   // 跟手：手指右移 → 地图右移
+        this._map.py = oy + (p.clientY - sy);
         this._positionTiles();
         e.preventDefault();
       };
-      const up = () => { drag = false; this._pinch = null; box.classList.remove("grabbing"); };
+      const up = (e) => {
+        const left = e && e.touches ? e.touches.length : 0;
+        if (mode === "pinch") {
+          const z = Math.max(3, Math.min(18, Math.round(zf + Math.log2(ratio))));
+          this._map.z = z;
+          this._map.px = ox + dmx;
+          this._map.py = oy + dmy;
+          ratio = 1; dmx = 0; dmy = 0; clearT();
+          const t = _tiles(); if (t) t.innerHTML = "";
+          this._drawMap();
+          if (left === 1) {              // 松一根手指 → 直接转成拖动
+            const p = e.touches[0];
+            mode = "pan"; sx = p.clientX; sy = p.clientY;
+            ox = this._map.px || 0; oy = this._map.py || 0;
+            this._pinch = null;
+            return;
+          }
+        }
+        mode = null; this._pinch = null; box.classList.remove("grabbing");
+      };
       box.addEventListener("mousedown", down);
       box.addEventListener("touchstart", down, { passive: false });
       window.addEventListener("mousemove", move);
       window.addEventListener("touchmove", move, { passive: false });
       window.addEventListener("mouseup", up);
       window.addEventListener("touchend", up);
+      window.addEventListener("touchcancel", up);
       // 双击放大
       box.addEventListener("dblclick", () => this._zoomMap(1));
       box.addEventListener("wheel", (e) => {
@@ -1063,6 +1136,13 @@ class LixiangLocationPage extends HTMLElement {
     this._trackPx = px;
     if (this._simT == null) this._simT = pts[pts.length - 1][2];
     this._placeSim();
+    // ★ v1.8.3：气泡跟着地图走，不会停在地图外
+    if (typeof this._popIdx === "number" && px[this._popIdx]) {
+      const pp = this.querySelector("#trkpop"), q2 = px[this._popIdx];
+      if (pp && pp.classList.contains("on")) {
+        pp.style.left = q2[0] + "px"; pp.style.top = (q2[1] - 12) + "px";
+      }
+    }
   }
 
   /** 停留点：相邻点间隔 > 3 分钟且位移 < 60m 视为停车。 */
@@ -1092,6 +1172,144 @@ class LixiangLocationPage extends HTMLElement {
     return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
   }
 
+  // ══ v1.8.3：中文地址（逆地理） ══════════════════════════════════════
+  /** GCJ-02 → WGS84（迭代两次即可，误差 < 1m）。OSM 用 WGS84，高德用 GCJ-02。 */
+  _gcj2wgs(glat, glon) {
+    let lat = glat, lon = glon;
+    for (let i = 0; i < 2; i++) {
+      const [a, b] = this._wgs2gcj(lat, lon);
+      lat -= (a - glat); lon -= (b - glon);
+    }
+    return [lat, lon];
+  }
+
+  /** 逆地理 → 中文地址，**由小到大**（门牌/道路 → 街道乡镇 → 区县 → 市 → 省）。
+   *  配了 `amap_key` 走高德（快、准）；没配走 OSM Nominatim（免 key，街道级，稍慢）。 */
+  async _revGeo(lat, lon) {
+    const ck = lat.toFixed(4) + "," + lon.toFixed(4);
+    this._addrCache = this._addrCache || {};
+    if (this._addrCache[ck] !== undefined) return this._addrCache[ck];
+    try {
+      const ls = localStorage.getItem("lx_addr_" + ck);
+      if (ls) { this._addrCache[ck] = ls; return ls; }
+    } catch (e) { /* 忽略 */ }
+    let out = "";
+    const ak = this._config && this._config.amap_key;
+    const ctl = new AbortController();
+    const tm = setTimeout(() => ctl.abort(), 7000);
+    try {
+      if (ak) {
+        const u = "https://restapi.amap.com/v3/geocode/regeo?key=" + encodeURIComponent(ak)
+          + "&location=" + lon.toFixed(6) + "," + lat.toFixed(6) + "&extensions=base";
+        const r = await fetch(u, { signal: ctl.signal });
+        const j = await r.json();
+        const a = (j && j.regeocode && j.regeocode.addressComponent) || {};
+        const st = a.streetNumber || {};
+        const road = (typeof st.street === "string" ? st.street : "") +
+                     (typeof st.number === "string" ? st.number : "");
+        out = [road, a.township, a.district, a.city, a.province]
+          .filter((x) => x && typeof x === "string").join(" ");
+      } else {
+        // 免 key 方案：BigDataCloud（Cloudflare 回源，国内可达；中文且到街道级）
+        const [wlat, wlon] = this._gcj2wgs(lat, lon);
+        const u = "https://api.bigdatacloud.net/data/reverse-geocode-client"
+          + "?latitude=" + wlat.toFixed(6) + "&longitude=" + wlon.toFixed(6)
+          + "&localityLanguage=zh";
+        const r = await fetch(u, { signal: ctl.signal });
+        const j = await r.json();
+        const ad = (j && j.localityInfo && j.localityInfo.administrative) || [];
+        const names = ad.slice()
+          .sort((a, b) => (a.order || 0) - (b.order || 0))
+          .map((x) => x && x.name)
+          .filter((n) => n && n !== "中华人民共和国" && n !== "中国");
+        out = names.reverse().join(" ");      // 由小到大：街道 → 县 → 市 → 省
+        if (!out && j && j.locality) {
+          out = [j.locality, j.city, j.principalSubdivision].filter(Boolean).join(" ");
+        }
+      }
+    } catch (e) { out = ""; }
+    clearTimeout(tm);
+    if (out) {
+      this._addrCache[ck] = out;
+      try { localStorage.setItem("lx_addr_" + ck, out); } catch (e) { /* 忽略 */ }
+    }
+    return out;
+  }
+
+  /** 轨迹点选：命中停留点 / 起点 / 终点 / 普通节点 → 弹地址气泡。 */
+  _wireTrackTap() {
+    const wrap = this.querySelector("#mapwrap");
+    if (!wrap || wrap.dataset.tap) return;
+    wrap.dataset.tap = "1";
+    let mx = 0, my = 0, moved = 0, armed = false;
+    const pt = (e) => (e.touches && e.touches[0]) ||
+                      (e.changedTouches && e.changedTouches[0]) || e;
+    wrap.addEventListener("pointerdown", (e) => {
+      const p = pt(e); mx = p.clientX; my = p.clientY; moved = 0; armed = true;
+    });
+    wrap.addEventListener("pointermove", (e) => {
+      if (!armed) return;
+      const p = pt(e);
+      moved = Math.max(moved, Math.hypot(p.clientX - mx, p.clientY - my));
+    });
+    wrap.addEventListener("pointerup", (e) => {
+      const wasArmed = armed && moved <= 10;
+      armed = false;
+      if (!wasArmed || !this._trackOn) return;
+      const cv = this.querySelector("#trackcv");
+      if (!cv) return;
+      const r = cv.getBoundingClientRect();
+      this._hitTrack(e.clientX - r.left, e.clientY - r.top);
+    });
+  }
+
+  _hitTrack(x, y) {
+    const px = this._trackPx || [], pts = this._trackPts || [];
+    if (!px.length) return;
+    const near = (p, d) => p && Math.hypot(p[0] - x, p[1] - y) <= d;
+    const sp = (this._trackStops || []).find((o) => near(px[o.i], 18));
+    if (sp) {
+      const mins = Math.max(1, Math.round((sp.t1 - sp.t0) / 60000));
+      const txt = mins >= 90 ? (mins / 60).toFixed(1) + " 小时" : mins + " 分钟";
+      this._showPop(sp.i, "停车 " + txt + "（" + this._fmtT(sp.t0) + "–" + this._fmtT(sp.t1) + "）");
+      return;
+    }
+    if (near(px[0], 18)) { this._showPop(0, "起点 " + this._fmtT(pts[0][2])); return; }
+    const li = px.length - 1;
+    if (near(px[li], 20)) { this._showPop(li, "终点 " + this._fmtT(pts[li][2])); return; }
+    let best = -1, bd = 13;
+    px.forEach((p, i) => {
+      const d = Math.hypot(p[0] - x, p[1] - y);
+      if (d < bd) { bd = d; best = i; }
+    });
+    if (best >= 0) this._showPop(best, this._fmtT(pts[best][2]));
+  }
+
+  _showPop(idx, title) {
+    const pop = this.querySelector("#trkpop");
+    const px = this._trackPx || [], pts = this._trackPts || [];
+    if (!pop || !px[idx] || !pts[idx]) return;
+    this._popIdx = idx;
+    pop.innerHTML = "<b>" + title + "</b><span class=\"ad\">地址获取中…</span>";
+    pop.style.left = px[idx][0] + "px";
+    pop.style.top = (px[idx][1] - 12) + "px";
+    pop.classList.add("on");
+    const p = pts[idx];
+    this._revGeo(p[0], p[1]).then((ad) => {
+      if (this._popIdx !== idx) return;
+      const el = pop.querySelector(".ad");
+      if (el) el.textContent = ad || "该点暂无地址（可配置 amap_key 提高精度）";
+    });
+    clearTimeout(this._popT);
+    this._popT = setTimeout(() => this._hidePop(), 8000);
+  }
+
+  _hidePop() {
+    const pop = this.querySelector("#trkpop");
+    if (pop) pop.classList.remove("on");
+    this._popIdx = null;
+  }
+
   async _openTrack() {
     const wrap = this.querySelector("#mapwrap");
     if (!wrap) return;
@@ -1104,6 +1322,7 @@ class LixiangLocationPage extends HTMLElement {
       try { return localStorage.getItem("lx_map_layer") || "sat"; } catch (e) { return "sat"; }
     })();
     this._wireMapCtl();
+    this._wireTrackTap();
     const cur = this.querySelector("#trk-sp i.on");
     await this._loadTrack((cur && cur.dataset.r) || "today");
   }
@@ -1231,7 +1450,9 @@ class LixiangLocationPage extends HTMLElement {
     const t0 = pts[0][2], t1 = pts[pts.length - 1][2];
     if (!(this._simT > t0 && this._simT < t1)) this._simT = t0;   // 终点/未开始 → 从头跑
     this._simT = Math.max(this._simT, t0);
-    const DUR = Math.max(6000, Math.min(40000, (t1 - t0) / 60));  // 真实时长压缩
+    // ★ v1.8.3：原来压缩到 6–40 秒太快（车主："播放速度太快"），
+    //   改为真实时长的 1/22，最短 20 秒、最长 3 分钟
+    const DUR = Math.max(20000, Math.min(150000, (t1 - t0) / 25));
     let last = performance.now();
     const step = (nowMs) => {
       const dt = (nowMs - last) * this._simSpeed; last = nowMs;
@@ -1268,7 +1489,9 @@ class LixiangLocationPage extends HTMLElement {
       deg = Math.atan2(bx - ax, -(by - ay)) * 180 / Math.PI;
     }
     car.dataset.deg = String(deg);
-    car.style.transform = "rotate(" + deg.toFixed(1) + "deg)";
+    const sv = car.querySelector("svg");
+    if (sv) sv.style.transform = "rotate(" + deg.toFixed(1) + "deg)";
+    else car.style.transform = "rotate(" + deg.toFixed(1) + "deg)";
   }
 
   /** 停在首/末节点。 */

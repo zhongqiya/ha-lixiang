@@ -4,6 +4,39 @@
  * 内容来源：custom_components/lixiang_auto/www/lixiang-cards/*.js
  * 单文件版：1 个资源即含全部卡片与总卡片外壳，没有相对路径依赖。
  */
+/* ══ v1.8.2 版本自愈 ═══════════════════════════════════════════════════════
+   iPad / PWA 会缓存 HA 的 index.html，里面写死的是旧地址
+   /lixiang_auto/lixiang-cards/lixiang-all.js?v=<旧 mtime>，
+   所以集成升级后仍会加载旧包（右上角不显示新版本号），必须下拉刷新才恢复。
+   这里向固定地址 asset-version.js 要一次服务端版本：
+     · 与包内 PKG 一致 → 正常；
+     · 不一致 → 自动 reload 一次（sessionStorage 记住已重载过的版本，避免死循环）。
+   ★ 每次发版必须把 PKG 改成与 manifest.json 相同的版本号。 */
+(() => {
+  const PKG = "1.8.2";
+  const ss = (k, v) => {
+    try {
+      if (v === undefined) return sessionStorage.getItem(k);
+      if (v === null) return sessionStorage.removeItem(k);
+      return sessionStorage.setItem(k, v);
+    } catch (e) { return null; }
+  };
+  try {
+    fetch("/lixiang_auto/asset-version.js?_=" + Date.now(), { cache: "no-store" })
+      .then((r) => (r.ok ? r.text() : ""))
+      .then((t) => {
+        const m = /__LX_ASSET_V__\s*=\s*"([^"]+)"/.exec(t || "");
+        if (!m) return;
+        const srv = m[1];
+        if (srv === PKG) { ss("lx_pkg_fix", null); return; }
+        if (ss("lx_pkg_fix") === srv) return;   // 这个版本已经自动刷过一次
+        ss("lx_pkg_fix", srv);
+        location.reload();
+      })
+      .catch(() => {});
+  } catch (e) { /* 自愈失败不影响正常渲染 */ }
+})();
+
 window.__LXB = window.__LXB || {};
 
 window.__LXB = window.__LXB || {};
@@ -2444,7 +2477,7 @@ class LixiangAppHome extends HTMLElement {
     //   替换 JS 后只要这里的前端号变了，就证明浏览器拿到了新文件。
     try {
       const _vt = root.querySelector("#v-tag");
-      const _FE = "c21";
+      const _FE = "c22";
       /* ★ 2026-12-17（用户要求）：徽标可点击 → 直接打开本集成的实体列表 */
       /* ★ 2026-12-17（车主）：点徽标进「设备」详情页，不是实体列表。
          device_id 动态取（换车/重装都不会失效），取不到时用车主给的那个兜底。 */
@@ -8524,11 +8557,12 @@ const STYLE = `
      原来是个 36px 大圆点，太大且不像车，无法表达"车辆位置"。
      小车用已有的 icon_car_loc.webp，尺寸收小到 22px。 */
   /* ★ v1.8.1：车标改为自绘俯视车形（原来 22px 位图糊成一团） */
-  .puck, #simcar { position:absolute; width:40px; height:62px;
-          margin:-31px 0 0 -20px; pointer-events:none;
-          filter:drop-shadow(0 3px 6px rgba(0,0,0,.42)); }
+  /* ★ v1.8.2：去掉白描边（车主："有个白边不好看"），尺寸收到原来的 2/3 */
+  .puck, #simcar { position:absolute; width:27px; height:41px;
+          margin:-20.5px 0 0 -13.5px; pointer-events:none;
+          filter:drop-shadow(0 2px 4px rgba(0,0,0,.55)); }
   .puck { z-index:4; }
-  .puck svg, #simcar svg { width:40px; height:62px; display:block; }
+  .puck svg, #simcar svg { width:27px; height:41px; display:block; }
   .mapctl { position:absolute; right:12px; bottom:12px; display:flex;
             flex-direction:column; gap:6px; z-index:5; }
   .mapctl span { width:32px; height:32px; border-radius:8px;
@@ -8605,6 +8639,8 @@ const STYLE = `
                 font-size:13px; display:flex; align-items:center; justify-content:center;
                 gap:6px; cursor:pointer; user-select:none; }
   .trk-ft .pb.off { background:#E6E6EA; color:#9A9A9A; }
+  .trk-ft .pb .ic { width:16px; height:16px; margin-right:2px; }
+  .trk-ft .pb.off .ic { fill:#9A9A9A; }
   .trk-ft .pb2 { width:36px; height:34px; border-radius:10px; background:#F0F0F2;
                  display:flex; align-items:center; justify-content:center; cursor:pointer; }
   .trk-ft .pb2:active { transform:scale(.93); }
@@ -8744,8 +8780,8 @@ class LixiangLocationPage extends HTMLElement {
     while (this.firstChild) this.removeChild(this.firstChild);
     // ★ v1.8.1 自绘俯视车形：车身 / 前挡风 / 后窗 / 车顶，白描边保证深色卫星图上可辨
     const CAR = `<svg viewBox="0 0 34 52" xmlns="http://www.w3.org/2000/svg">
-      <rect x="6.3" y="2.2" width="21.4" height="47.6" rx="6.6"
-            fill="#3A3F49" stroke="#FFFFFF" stroke-width="2.2"/>
+      <rect x="5.4" y="1.6" width="23.2" height="48.8" rx="7"
+            fill="#3A3F49" stroke="#1F242B" stroke-width="1.6"/>
       <path d="M10.9 13.4h12.2l-.9-3.7c-.34-1.3-1.42-2.2-2.74-2.2h-4.9c-1.32 0-2.4.9-2.74 2.2z"
             fill="#CBD9E8"/>
       <path d="M10.9 37.2h12.2l-.9 3.7c-.34 1.3-1.42 2.2-2.74 2.2h-4.9c-1.32 0-2.4-.9-2.74-2.2z"
@@ -8799,12 +8835,17 @@ class LixiangLocationPage extends HTMLElement {
         <div class="trk-ft" id="trk-ft">
           <div class="card"><div class="stat" id="trk-stat">—</div></div>
           <div class="card"><div class="ops">
-            <div class="pb" id="trk-sim" role="button" tabindex="0"
-                 aria-label="模拟行驶">▶ 模拟行驶</div>
-            <div class="pb2" id="trk-rst" role="button" tabindex="0" aria-label="回到起点">
+            <div class="pb2" id="trk-first" role="button" tabindex="0" aria-label="回到起点">
               <svg viewBox="0 0 24 24" fill="none" stroke="#333" stroke-width="2"
                    stroke-linecap="round" stroke-linejoin="round">
-                <path d="M3 12a9 9 0 1 0 3.2-6.9"/><path d="M3 4v5h5"/></svg></div>
+                <path d="M6 5v14"/><path d="M19 5 9.5 12 19 19z" fill="#333"/></svg></div>
+            <div class="pb" id="trk-sim" role="button" tabindex="0" aria-label="播放">
+              <svg class="ic" viewBox="0 0 24 24" fill="#fff"><path d="M8 5l11 7-11 7z"/></svg>
+              <span>播放</span></div>
+            <div class="pb2" id="trk-last" role="button" tabindex="0" aria-label="到终点">
+              <svg viewBox="0 0 24 24" fill="none" stroke="#333" stroke-width="2"
+                   stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 5v14"/><path d="M5 5l9.5 7L5 19z" fill="#333"/></svg></div>
             <div class="spd" id="trk-spd">
               <i data-s="1" class="on">1×</i><i data-s="2">2×</i><i data-s="4">4×</i>
             </div>
@@ -9130,7 +9171,7 @@ class LixiangLocationPage extends HTMLElement {
     if (this._trackOn) { this._wireMapCtl(); return; }
     // WGS84 → GCJ-02
     const [glat, glon] = this._wgs2gcj(Number(la), Number(lo));
-    this._map = this._map || { z: 16 };
+    this._map = this._map || { z: 16, layer: "sat" };   // ★ v1.8.2 默认卫星
     this._map.lat = glat; this._map.lon = glon;
     this.querySelector("#mapph").style.display = "none";
 
@@ -9318,8 +9359,9 @@ class LixiangLocationPage extends HTMLElement {
     wire("#btn-layer", () => this._setLayer(), "切换图层");
     wire("#btn-track", () => this._openTrack(), "行驶轨迹");
     wire("#trk-x", () => this._closeTrack(), "关闭轨迹");
-    wire("#trk-sim", () => this._toggleSim(), "模拟行驶");
-    wire("#trk-rst", () => this._resetSim(), "回到起点");
+    wire("#trk-sim", () => this._toggleSim(), "播放/暂停");
+    wire("#trk-first", () => this._gotoFirst(), "回到起点");
+    wire("#trk-last", () => this._gotoLast(), "到终点");
     const sp = this.querySelector("#trk-sp");
     if (sp && !sp.dataset.w) {
       sp.dataset.w = "1";
@@ -9347,7 +9389,7 @@ class LixiangLocationPage extends HTMLElement {
   /** 瓦片地址：标准图 style=8 / 卫星图 style=6（都是高德，免 key）。 */
   _tileUrl(tx, ty, z) {
     const s = (tx + ty) % 4 + 1;
-    if ((this._map && this._map.layer) === "sat") {
+    if (!this._map || this._map.layer !== "std") {   // 默认/未设置 → 卫星
       return `https://webst0${s}.is.autonavi.com/appmaptile`
            + `?style=6&x=${tx}&y=${ty}&z=${z}`;
     }
@@ -9357,7 +9399,7 @@ class LixiangLocationPage extends HTMLElement {
 
   /** 图层切换：标准 ↔ 卫星。 */
   _setLayer() {
-    if (!this._map) this._map = { z: 16 };
+    if (!this._map) this._map = { z: 16, layer: "sat" };
     this._map.layer = this._map.layer === "sat" ? "std" : "sat";
     const btn = this.querySelector("#btn-layer");
     if (btn) btn.classList.toggle("on", this._map.layer === "sat");
@@ -9421,6 +9463,20 @@ class LixiangLocationPage extends HTMLElement {
       if (px.length === 1) { g.arc(px[0][0], px[0][1], w / 2, 0, 7); g.fillStyle = c; g.fill(); }
       else g.stroke();
     }
+    // ★ v1.8.2：轨迹节点（按屏幕距离抽稀，避免糊成一条白线）
+    if (px.length > 2) {
+      g.save();
+      let lastX = 1e9, lastY = 1e9, drawn = 0;
+      for (let i = 0; i < px.length && drawn < 70; i++) {
+        const [x, y] = px[i];
+        if (Math.hypot(x - lastX, y - lastY) < 13) continue;
+        lastX = x; lastY = y; drawn++;
+        g.beginPath(); g.arc(x, y, 2.0, 0, 7);
+        g.fillStyle = "#FFFFFF"; g.fill();
+        g.lineWidth = 1.1; g.strokeStyle = "rgba(0,150,138,.85)"; g.stroke();
+      }
+      g.restore();
+    }
     // 停留点菱形 + 序号
     (this._trackStops || []).forEach((spd, i) => {
       const [x, y] = px[spd.i];
@@ -9440,8 +9496,10 @@ class LixiangLocationPage extends HTMLElement {
       g.fillStyle = c; g.fill(); g.lineWidth = 2.5; g.strokeStyle = "#fff"; g.stroke();
     };
     dot(px[0], "#34C759");
-    dot(px[px.length - 1], "#FF9500");
+    // ★ v1.8.2：终点不再画橘色圆点，改用车模（带车头朝向）表示
     this._trackPx = px;
+    if (this._simT == null) this._simT = pts[pts.length - 1][2];
+    this._placeSim();
   }
 
   /** 停留点：相邻点间隔 > 3 分钟且位移 < 60m 视为停车。 */
@@ -9480,7 +9538,7 @@ class LixiangLocationPage extends HTMLElement {
     const hd = this.querySelector("#trk-hd"); if (hd) hd.classList.add("on");
     const ft = this.querySelector("#trk-ft"); if (ft) ft.classList.add("on");
     if (this._map) this._map.layer = (() => {
-      try { return localStorage.getItem("lx_map_layer") || "std"; } catch (e) { return "std"; }
+      try { return localStorage.getItem("lx_map_layer") || "sat"; } catch (e) { return "sat"; }
     })();
     this._wireMapCtl();
     const cur = this.querySelector("#trk-sp i.on");
@@ -9587,6 +9645,8 @@ class LixiangLocationPage extends HTMLElement {
     const puck = this.querySelector("#puck"); if (puck) puck.style.display = "none";
     const lb = this.querySelector("#btn-layer");
     if (lb) lb.classList.toggle("on", this._map.layer === "sat");
+    this._simT = pts[pts.length - 1][2];        // 初始停在终点
+    const sc = this.querySelector("#simcar"); if (sc) sc.classList.add("on");
     this._drawMap();
   }
 
@@ -9598,10 +9658,16 @@ class LixiangLocationPage extends HTMLElement {
     const car = this.querySelector("#simcar");
     if (car) car.classList.add("on");
     const btn = this.querySelector("#trk-sim");
-    if (btn) { btn.textContent = "⏸ 暂停"; btn.classList.remove("off"); }
+    if (btn) {
+      btn.innerHTML = '<svg class="ic" viewBox="0 0 24 24" fill="#fff">'
+        + '<rect x="7" y="5" width="3.8" height="14" rx="1.2"/>'
+        + '<rect x="13.2" y="5" width="3.8" height="14" rx="1.2"/></svg><span>暂停</span>';
+      btn.classList.remove("off");
+    }
     this._simSpeed = this._simSpeed || 1;
-    this._simT = Math.max(this._simT || 0, pts[0][2]);
     const t0 = pts[0][2], t1 = pts[pts.length - 1][2];
+    if (!(this._simT > t0 && this._simT < t1)) this._simT = t0;   // 终点/未开始 → 从头跑
+    this._simT = Math.max(this._simT, t0);
     const DUR = Math.max(6000, Math.min(40000, (t1 - t0) / 60));  // 真实时长压缩
     let last = performance.now();
     const step = (nowMs) => {
@@ -9628,6 +9694,38 @@ class LixiangLocationPage extends HTMLElement {
     const W = wrap.clientWidth || 400, H = wrap.clientHeight || 340;
     const [x, y] = this._llToPx(la, lo, W, H);
     car.style.left = x + "px"; car.style.top = y + "px";
+    // ★ v1.8.2：车头朝向 = 相邻两点的位移方向（车形 SVG 车头朝上，即 0°）
+    // 停在末点时 b === a，退一段用 i-1 → i 算方向
+    let ia = i, ib = Math.min(i + 1, pts.length - 1);
+    if (ia === ib) { ia = Math.max(0, i - 1); ib = i; }
+    const [ax, ay] = this._llToPx(pts[ia][0], pts[ia][1], W, H);
+    const [bx, by] = this._llToPx(pts[ib][0], pts[ib][1], W, H);
+    let deg = car.dataset.deg ? Number(car.dataset.deg) : 0;
+    if (Math.hypot(bx - ax, by - ay) > 0.8) {
+      deg = Math.atan2(bx - ax, -(by - ay)) * 180 / Math.PI;
+    }
+    car.dataset.deg = String(deg);
+    car.style.transform = "rotate(" + deg.toFixed(1) + "deg)";
+  }
+
+  /** 停在首/末节点。 */
+  _gotoFirst() {
+    this._stopSim(true);
+    const pts = this._trackPts || [];
+    if (!pts.length) return;
+    this._simT = pts[0][2];
+    const car = this.querySelector("#simcar"); if (car) car.classList.add("on");
+    this._simT = pts[0][2];
+    this._placeSim();
+  }
+
+  _gotoLast() {
+    this._stopSim(true);
+    const pts = this._trackPts || [];
+    if (!pts.length) return;
+    this._simT = pts[pts.length - 1][2];
+    const car = this.querySelector("#simcar"); if (car) car.classList.add("on");
+    this._placeSim();
   }
 
   _stopSim(done) {
@@ -9635,9 +9733,10 @@ class LixiangLocationPage extends HTMLElement {
     this._simRaf = 0;
     const btn = this.querySelector("#trk-sim");
     if (btn) {
-      btn.textContent = done ? "↻ 重新模拟" : "▶ 模拟行驶";
+      btn.innerHTML = '<svg class="ic" viewBox="0 0 24 24" fill="#fff">'
+        + '<path d="M8 5l11 7-11 7z"/></svg><span>'
+        + (done ? "重播" : "播放") + "</span>";
       btn.classList.toggle("off", !!done);
-      if (!done) { /* 暂停：保留车模位置 */ }
     }
     if (!done) {
       const car = this.querySelector("#simcar");
@@ -9648,11 +9747,13 @@ class LixiangLocationPage extends HTMLElement {
   _resetSim() {
     this._stopSim();
     const pts = this._trackPts || [];
-    const car = this.querySelector("#simcar");
-    if (car) car.classList.remove("on");
     this._simT = pts.length ? pts[0][2] : 0;
     const btn = this.querySelector("#trk-sim");
-    if (btn) { btn.textContent = "▶ 模拟行驶"; btn.classList.remove("off"); }
+    if (btn) {
+      btn.innerHTML = '<svg class="ic" viewBox="0 0 24 24" fill="#fff">'
+        + '<path d="M8 5l11 7-11 7z"/></svg><span>播放</span>';
+      btn.classList.remove("off");
+    }
     // 视图回到轨迹起点
     if (pts.length && this._map) {
       this._map.lat = pts[0][0]; this._map.lon = pts[0][1];

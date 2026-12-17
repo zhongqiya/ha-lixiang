@@ -1,3 +1,35 @@
+/* ══ v1.8.2 版本自愈 ═══════════════════════════════════════════════════════
+   iPad / PWA 会缓存 HA 的 index.html，里面写死的是旧地址
+   /lixiang_auto/lixiang-cards/lixiang-all.js?v=<旧 mtime>，
+   所以集成升级后仍会加载旧包（右上角不显示新版本号），必须下拉刷新才恢复。
+   这里向固定地址 asset-version.js 要一次服务端版本：
+     · 与包内 PKG 一致 → 正常；
+     · 不一致 → 自动 reload 一次（sessionStorage 记住已重载过的版本，避免死循环）。
+   ★ 每次发版必须把 PKG 改成与 manifest.json 相同的版本号。 */
+(() => {
+  const PKG = "1.8.2";
+  const ss = (k, v) => {
+    try {
+      if (v === undefined) return sessionStorage.getItem(k);
+      if (v === null) return sessionStorage.removeItem(k);
+      return sessionStorage.setItem(k, v);
+    } catch (e) { return null; }
+  };
+  try {
+    fetch("/lixiang_auto/asset-version.js?_=" + Date.now(), { cache: "no-store" })
+      .then((r) => (r.ok ? r.text() : ""))
+      .then((t) => {
+        const m = /__LX_ASSET_V__\s*=\s*"([^"]+)"/.exec(t || "");
+        if (!m) return;
+        const srv = m[1];
+        if (srv === PKG) { ss("lx_pkg_fix", null); return; }
+        if (ss("lx_pkg_fix") === srv) return;   // 这个版本已经自动刷过一次
+        ss("lx_pkg_fix", srv);
+        location.reload();
+      })
+      .catch(() => {});
+  } catch (e) { /* 自愈失败不影响正常渲染 */ }
+})();
 
 // —— 图标回退（内置资源）——
 // /local/lixiang-icons 缺失时，img onerror 自动切到集成内置路径。
@@ -1794,7 +1826,7 @@ class LixiangAppHome extends HTMLElement {
     //   替换 JS 后只要这里的前端号变了，就证明浏览器拿到了新文件。
     try {
       const _vt = root.querySelector("#v-tag");
-      const _FE = "c21";
+      const _FE = "c22";
       /* ★ 2026-12-17（用户要求）：徽标可点击 → 直接打开本集成的实体列表 */
       /* ★ 2026-12-17（车主）：点徽标进「设备」详情页，不是实体列表。
          device_id 动态取（换车/重装都不会失效），取不到时用车主给的那个兜底。 */

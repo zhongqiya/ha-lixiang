@@ -744,9 +744,11 @@ const STYLE = `
   .q.on .n { color:#111418; font-weight:600; }
   /* ★ 车主定制（⑤）：方向盘加热 / 极速制热 的官方 *_on_* 图标是蓝橙彩色 →
      激活态用「白底 + 蓝圈 + 蓝/橙图标」，不用实心黑圆（否则看不清）。 */
-  .q[data-key="steer_heat"].on .c,
-  .q[data-key="ac_fast_hot"].on .c { background:#fff; border-color:var(--lx-blue);
-      box-shadow:0 2px 10px rgba(10,88,246,.22); }
+  /* ★ 2026-12-17（车主）：这两个改回官方「实心黑圆 + 白色图标」——
+     图标统一用 filter 反白，形状与未激活态完全一致。 */
+  .q[data-key="steer_heat"].on .c img,
+  .q[data-key="ac_fast_hot"].on .c img { filter:brightness(0) invert(1); }
+  .q[data-key="ac_fast_hot"] .c img { width:34px; height:34px; }
   /* ★ 2026-12-17 车主定制（⑦）：方向盘加热用的官方图标本身四周留白多，
      在 76px 圆钮里显得比其它图标小一圈 → 单独放大 50%（30px → 45px）。 */
   .q[data-key="steer_heat"] .c img { width:45px; height:45px; }
@@ -1237,9 +1239,9 @@ const QUICK = [
   { key:"port",   name:"充电口盖", optimMs:12000,
     off:"ic_home_chrgporlid_off_lisa.png",     on:"ic_home_chrgporlid_on_lisa.png" },
   { key:"steer_heat", name:"方向盘加热",
-    off:"ic_widget_control_wheel_off.png",     on:"ic_widget_control_wheel_on.png" },
+    off:"ic_widget_control_wheel_off.png",     on:"ic_widget_control_wheel_off.png" },
   { key:"ac_fast_hot", name:"极速制热",
-    off:"ic_widget_control_fasthot_off.png",   on:"ic_widget_control_fasthot_on.png" },
+    off:"ic_fasthot_sun.png",   on:"ic_fasthot_sun.png" },
   { key:"mirror", name:"后视镜加热", optimMs:60000,
     off:"ic_home_rearmirroheat_off_lisa.png",  on:"ic_home_rearmirroheat_on_lisa.png" },
   { key:"trunk",  name:"尾门",   off:"ic_home_tail_w_off_lisa.png",   on:"ic_home_tail_w_on_lisa.png" },
@@ -1792,10 +1794,31 @@ class LixiangAppHome extends HTMLElement {
     //   替换 JS 后只要这里的前端号变了，就证明浏览器拿到了新文件。
     try {
       const _vt = root.querySelector("#v-tag");
-      const _FE = "c14";
+      const _FE = "c15";
       /* ★ 2026-12-17（用户要求）：徽标可点击 → 直接打开本集成的实体列表 */
+      /* ★ 2026-12-17（车主）：点徽标进「设备」详情页，不是实体列表。
+         device_id 动态取（换车/重装都不会失效），取不到时用车主给的那个兜底。 */
+      const _deviceUrl = () => {
+        const fb = "/config/devices/device/50b459bd9c82f08a358694da15029605";
+        try {
+          const h = this._hass || {};
+          const ents = h.entities || {}, devs = h.devices || {};
+          for (const e of Object.values(ents)) {
+            if (e && e.platform === "lixiang_auto" && e.device_id && devs[e.device_id])
+              return "/config/devices/device/" + e.device_id;
+          }
+          for (const id of Object.keys(devs)) {
+            const ids = (devs[id] || {}).identifiers || [];
+            for (const it of ids) {
+              const dom = Array.isArray(it) ? it[0] : String(it).split(":")[0];
+              if (dom === "lixiang_auto") return "/config/devices/device/" + id;
+            }
+          }
+        } catch (e) { /* 取不到就用兜底 */ }
+        return fb;
+      };
       const _goEntities = () => {
-        const p = "/config/entities?domain=lixiang_auto";
+        const p = _deviceUrl();
         const t0 = document.title;
         try {
           history.pushState(null, "", p);

@@ -2444,7 +2444,7 @@ class LixiangAppHome extends HTMLElement {
     //   替换 JS 后只要这里的前端号变了，就证明浏览器拿到了新文件。
     try {
       const _vt = root.querySelector("#v-tag");
-      const _FE = "c17";
+      const _FE = "c18";
       /* ★ 2026-12-17（用户要求）：徽标可点击 → 直接打开本集成的实体列表 */
       /* ★ 2026-12-17（车主）：点徽标进「设备」详情页，不是实体列表。
          device_id 动态取（换车/重装都不会失效），取不到时用车主给的那个兜底。 */
@@ -6742,7 +6742,7 @@ const STYLE = `
   .notice b { color:var(--lx-blue); }
 
   /* ★ v1.7.6：底部说明（原厂空调页最下方一行浅灰字） */
-  .footnote { margin:30px 20px 0; font-size:13px; line-height:1.7; color:var(--lx-t3); text-align:center; }
+  .footnote { margin:46px 20px 0; font-size:13px; line-height:1.7; color:var(--lx-t3); text-align:center; }
 
   .toast { position:fixed; left:50%; bottom:90px; transform:translate(-50%,14px);
            background:rgba(0,0,0,.84); color:#fff; font-size:13px; padding:10px 18px;
@@ -7081,7 +7081,7 @@ const STYLE = `
           border:1px solid #E3E3E8; box-shadow:0 1px 3px rgba(0,0,0,.08);
           display:flex; align-items:center; justify-content:center; cursor:pointer;
           flex:0 0 auto; }
-  .back img { width:22px; height:22px; opacity:1; }
+  .back img { width:22px; height:22px; opacity:1; filter:brightness(0); }
   .back:active { background:var(--lx-card); transform:scale(.94); }
   .stat { flex:1; display:flex; justify-content:center; gap:26px; }
   .st { text-align:center; }
@@ -7174,6 +7174,9 @@ const STYLE = `
      ic_home_seat_ventilation2 均值 rgb(77,126,245)）。
      档位用**透明度**区分强度：1档 .55 / 2档 .78 / 3档 1.0，
      色相保持官方原色（而不是自己调深浅）。 */
+  .seatbox .sbtn[data-level="1"] svg { opacity:.42; }
+  .seatbox .sbtn[data-level="2"] svg { opacity:.68; }
+  .seatbox .sbtn[data-level="3"] svg { opacity:1; }
   .seatbox .sbtn[data-kind="heat"][data-level="1"] svg > path,
   .seatbox .sbtn[data-kind="heat"][data-level="2"] svg > path,
   .seatbox .sbtn[data-kind="heat"][data-level="3"] svg > path { stroke:#FFF; fill:none; }
@@ -7227,9 +7230,11 @@ const STYLE = `
           display:flex; align-items:center; justify-content:center;
           transition:transform .13s, background .18s; }
   .m:active .c { transform:scale(.9); }
-  .m .c img { width:28px; height:28px; object-fit:contain; }
+  .m .c img { width:32px; height:32px; object-fit:contain; }
+  .m .c svg { width:32px; height:32px; display:block; }
+  .m .c { color:#4A4A4A; border-color:#EFEFF2; }
   .m .n { font-size:11.5px; color:var(--lx-t2); text-align:center; line-height:1.15; }
-  .m.on .c { background:#1B1F27; border-color:#1B1F27; }
+  .m.on .c { background:#1B1F27; border-color:#1B1F27; color:#FFF; }
   .m.on .c img { filter:brightness(0) invert(1); }
   .m.on .n { color:var(--lx-t1); font-weight:500; }
   .m.busy .c { opacity:.5; }
@@ -7362,26 +7367,24 @@ class LixiangClimatePage extends HTMLElement {
    *   颜色：档位越高越深（1档浅灰 / 2档中灰 / 3档近黑），激活时统一白色
    * 方向盘（strg）只有 1 档，用官方位图，不参与档位绘制。
    */
+  /* ★ v1.7.8：图标**恒定完整形态**（三条波浪 / 三叶扇），档位只用透明度表达。
+     原厂就是这样：1 档也是三条波浪，只是更浅。之前按档位减笔画，
+     1 档只剩一条线，看起来像「逗号」——车主截图里一眼就能看出来。 */
   _paintSeatIcon(btn, kind, lv) {
     if (!btn || kind === "strg") return;
-    const n = Math.max(1, Math.min(3, lv || 1));   // 条数/叶数 1~3
     const isHeat = kind === "heat";
     const parts = [];
     if (isHeat) {
-      // 竖直 S 曲线，均匀分布
-      const xs = n === 1 ? [12] : (n === 2 ? [9, 15] : [7, 12, 17]);
-      for (const x of xs) {
+      for (const x of [7, 12, 17]) {
         parts.push(`<path d="M${x} 4c-2 1.6-2 3.4 0 5s2 3.4 0 5 2 3.4 0 5"/>`);
       }
     } else {
-      // 三叶扇：按数量取 0° / 120° / 240° 的叶片
-      const angles = n === 1 ? [0] : (n === 2 ? [0, 120] : [0, 120, 240]);
       parts.push('<circle cx="12" cy="12" r="1.5" class="hub"/>');
-      for (const a of angles) {
+      for (const a of [0, 120, 240]) {
         parts.push(`<use href="#lxblade" transform="rotate(${a} 12 12)"/>`);
       }
     }
-    btn.innerHTML = `<svg viewBox="0 0 24 24" data-lv="${n}">`
+    btn.innerHTML = `<svg viewBox="0 0 24 24" data-lv="${lv || 0}">`
       + '<defs><path id="lxblade" d="M12 12 C12 8.5 13 6 15.2 6 C17.6 6 19 7.8 19 9.8 C19 11.6 17.4 12.6 15 12.6 C13.8 12.6 12.8 12.4 12 12 Z"/></defs>'
       + parts.join("") + "</svg>";
   }
@@ -7415,6 +7418,36 @@ class LixiangClimatePage extends HTMLElement {
       /* ★ 2026-12-17 v1.7.6：按原厂空调页只保留 4 个模式钮，
          「后视镜加热」从本页移除（车控首页 8 个快捷钮里仍可操作）。 */
     ];
+  }
+
+  /**
+   * ★ v1.7.8：4 个模式图标改为**内联 SVG**，逐一对齐理想 App 原厂图形。
+   *   为什么不用位图：集成里没有纯雪花/纯风扇/扇形除霜的资源，
+   *   只能找到「车窗+雪花」这类复合图，与原厂差得远；SVG 还能跟随反色。
+   */
+  _modeSvg(key) {
+    const S = (inner, w) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        stroke-width="${w || 1.9}" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
+    switch (key) {
+      case "ac":    // 四叶实心风扇：直接用集成内置原厂位图（形态最准）
+        return '<img src="${__iconBase}/icon_car_fan.webp" alt="" data-i="icon_car_fan.webp"'
+          + ' onerror="if(this.dataset.s!==\'1\'){this.dataset.s=\'1\';this.src=\'/lixiang_auto/lixiang-icons/icon_car_fan.webp\';}">';
+      case "cool":  // 六角雪花（粗主干 + 六个小枝，对齐原厂厚度）
+        return S('<path d="M12 2.6v18.8"/>'
+          + '<path d="M3.9 7.3 20.1 16.7"/><path d="M20.1 7.3 3.9 16.7"/>'
+          + '<path d="M12 6.1 14.6 3.5M12 6.1 9.4 3.5M12 17.9 14.6 20.5M12 17.9 9.4 20.5"/>'
+          + '<path d="M6.6 9.0 4.1 7.9M17.4 15.0 19.9 16.1M6.6 15.0 4.1 16.1M17.4 9.0 19.9 7.9"/>', 2.1);
+      case "heat":  // 太阳：粗圆环 + 八道短光
+        return S('<circle cx="12" cy="12" r="3.7" stroke-width="2.4"/>'
+          + '<path d="M12 2.4v2.3M12 19.3v2.3M2.4 12h2.3M19.3 12h2.3"/>'
+          + '<path d="M5.1 5.1 6.7 6.7M17.3 17.3l1.6 1.6M18.9 5.1 17.3 6.7M6.7 17.3 5.1 18.9"/>', 2.2);
+      case "defrost": // 扇形除霜：底边 + 三层同心弧（原厂「出风/除霜」符号）
+        return S('<path d="M2.8 18.4h18.4"/>'
+          + '<path d="M4.6 18.4a7.4 7.4 0 0 1 14.8 0"/>'
+          + '<path d="M8.2 18.4a3.8 3.8 0 0 1 7.6 0"/>', 2.2);
+      default:
+        return S('<circle cx="12" cy="12" r="7"/>');
+    }
   }
 
   /**
@@ -7522,9 +7555,7 @@ class LixiangClimatePage extends HTMLElement {
       modes.forEach(m => {
         const d = document.createElement("div");
         d.className = "m"; d.dataset.k = m.key;
-        d.innerHTML = `<div class="c" style="position:relative"><img src="${__iconBase}/${m.icon}" alt=""
-          data-i="${m.icon}"
-          onerror="if(this.dataset.s!=='2'){var d=this.dataset;if(d.s!=='1'){d.s='1';this.src='/lixiang_auto/lixiang-icons/'+d.i;}else{d.s='2';this.src='/lixiang_auto/lixiang-icons/ic_home_fan_on.webp';}}"><div class="sp"></div></div>
+        d.innerHTML = `<div class="c" style="position:relative">${this._modeSvg(m.key)}<div class="sp"></div></div>
           <div class="n">${m.name}</div>`;
         const act = () => this._tapMode(m);
         this._a11y(d, m.name, act);

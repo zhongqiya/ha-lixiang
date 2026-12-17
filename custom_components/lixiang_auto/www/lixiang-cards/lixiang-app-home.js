@@ -682,7 +682,10 @@ const STYLE = `
           color:var(--lx-t3); background:var(--lx-sunken);
           border:1px solid var(--lx-line); border-radius:6px;
           padding:1px 6px; white-space:nowrap;
-          pointer-events:none; -webkit-user-select:none; user-select:none; }
+          pointer-events:auto; cursor:pointer; -webkit-user-select:none; user-select:none;
+          transition:color .15s, border-color .15s, transform .1s; }
+  .vtag:hover { color:#0a84ff; border-color:#0a84ff; }
+  .vtag:active { transform:scale(.96); }
   .hleft { flex:1; min-width:0; }
   .title { font-size:26px; font-weight:600; letter-spacing:.2px; line-height:1.15; }
   .ranges { display:flex; align-items:baseline; gap:14px; margin-top:8px; flex-wrap:wrap; }
@@ -1621,7 +1624,7 @@ class LixiangAppHome extends HTMLElement {
           </div>
           <div class="mini" id="mini" role="button" tabindex="0" aria-label="展开车辆 3D"></div>
         </div>
-        <span class="vtag" id="v-tag">前端 c5 · 后端 …</span>
+        <span class="vtag" id="v-tag" role="button" tabindex="0" title="点击查看本集成的实体列表">前端 c5 · 后端 …</span>
       </div>
       <div class="lowbat" id="lowbat" style="display:none" role="alert" aria-live="polite">
         <img src="${__iconBase}/ic_home_battery.webp" onerror="__lxIconFallback(this)" alt="">
@@ -1789,7 +1792,29 @@ class LixiangAppHome extends HTMLElement {
     //   替换 JS 后只要这里的前端号变了，就证明浏览器拿到了新文件。
     try {
       const _vt = root.querySelector("#v-tag");
-      const _FE = "c13";
+      const _FE = "c14";
+      /* ★ 2026-12-17（用户要求）：徽标可点击 → 直接打开本集成的实体列表 */
+      const _goEntities = () => {
+        const p = "/config/entities?domain=lixiang_auto";
+        const t0 = document.title;
+        try {
+          history.pushState(null, "", p);
+          window.dispatchEvent(new CustomEvent("location-changed",
+            { bubbles: true, composed: true, detail: { replace: false } }));
+          /* 兜底：HA 前端没接管路由时，按标题是否变化做硬跳 */
+          setTimeout(() => {
+            if (document.title === t0) window.location.href = p;
+          }, 900);
+        } catch (e) { window.location.href = p; }
+      };
+      if (_vt) {
+        _vt.addEventListener("click", (ev) => {
+          ev.preventDefault(); ev.stopPropagation(); _goEntities();
+        });
+        _vt.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); _goEntities(); }
+        });
+      }
       const _paint = (srv) => { if (_vt) _vt.textContent = "前端 " + _FE + " · 后端 " + srv; };
       _paint("读取中…");
       fetch("/lixiang_auto/asset-version.js?t=" + Date.now(), { cache: "no-store" })

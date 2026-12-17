@@ -698,20 +698,32 @@ class LiCarCoordinator(DataUpdateCoordinator[dict]):
             # ① 在线探测
             online = await self._async_online()
             self._online[self._rid()] = online
-            if online is False:
-                # ② 离线 → 保留上一帧，不发起完整轮询
+            _offline = online is False
+            if _offline:
+                # ★ 2026-12-17 车主定制（⑫）：离线不再「跳过轮询」。
+                #
+                #   车主原话："8 个圆形按钮，从厂家 APP 上打开的，HA 上都不能正确反馈状态。"
+                #
+                #   根因：旧实现在 basics 判定 offline 时【直接 return 上一帧】，
+                #   于是「熄火停放 → 用手机 App 唤醒并操作」这条最常见的路径上，
+                #   HA 侧所有 vss 状态完全冻结 —— 8 个按钮全中，因为都吃 vss。
+                #   而 vss:get-batch 是【云端快照读取】：不下发车控、不唤醒车辆、
+                #   不耗车端电瓶，所以离线也完全应该照常轮询。
+                #
+                #   新行为：离线时仍按 scan_interval 拉高频（车锁/车窗/尾门/空调/
+                #   方向盘加热/哨兵等全在 HIGH 档），只跳过中/低频两档，
+                #   并保留上一帧作兜底（拉取失败也不会把实体打成 unavailable）。
                 prev = (self.data or {}).get("vss") if self.data else None
                 data["vss"] = prev or {}
                 data["vss_polled_at"] = (self.data or {}).get("vss_polled_at")
-                data["vss_skipped"] = "车辆离线，跳过完整轮询"
-                _LOGGER.debug("车辆离线，跳过完整轮询（保留 %d 个信号）",
+                data["vss_skipped"] = "车辆离线，仅拉高频"
+                _LOGGER.debug("车辆离线 → 仅拉高频（先用上一帧兜底 %d 个信号）",
                               len(data["vss"]))
                 data["charge_total_kwh"] = _charge_kwh
                 data["tasks"] = _tasks
                 data["task_error"] = self._task_error.get(self._rid())
                 for _k4, _v4 in (_month_fields or {}).items():
                     data[_k4] = _v4
-                return data
 
             # ③ 在线（或未知）→ 完整轮询（三档分频）
             import time as _t
@@ -732,6 +744,10 @@ class LiCarCoordinator(DataUpdateCoordinator[dict]):
             _low_ts = self._low_freq_ts.get(self._rid())
             need_mid = _mid_ts is None or (now - _mid_ts) > self.MID_FREQ_INTERVAL
             need_low = _low_ts is None or (now - _low_ts) > self.LOW_FREQ_INTERVAL
+            if _offline:
+                # 离线只拉高频（见上）；中/低频时间戳不推进，回在线后立即补拉
+                need_mid = False
+                need_low = False
 
             # ★ 2026-09-24 接入 signals.py（架构方案 2.3）
             #   从「前缀匹配」改为「读 spec.freq」——
@@ -753,9 +769,21 @@ class LiCarCoordinator(DataUpdateCoordinator[dict]):
 
             try:
                 # 高频：每轮都拉
-                vss = await self.hass.async_add_executor_job(
-                    self.li_api.poll, hi_paths
-                )
+                try:
+                    vss = await self.hass.async_add_executor_job(
+                        self.li_api.poll, hi_paths
+                    )
+                except Exception as _err_hi:  # noqa: BLE001
+                    if not _offline:
+                        raise
+                    # 离线时高频失败不能把整个 coordinator 打成 UpdateFailed
+                    # （实体全变 unavailable 比"旧值"更糟）→ 沿用上一帧
+                    _prev_kv = (self.data or {}).get("vss") or {}
+                    _prev_path = {_p: _prev_kv[_k] for _k, _p in VSS_PATHS.items()
+                                  if _p and _k in _prev_kv}
+                    _LOGGER.debug("离线且高频拉取失败，沿用上一帧 %d 个信号: %s",
+                                  len(_prev_path), _err_hi)
+                    vss = {"vss": _prev_path}
                 # 中频：1 小时一次
                 if need_mid and mid_paths:
                     mid_vss = await self.hass.async_add_executor_job(
@@ -836,7 +864,8 @@ class LiCarCoordinator(DataUpdateCoordinator[dict]):
                         except Exception as _err:  # noqa: BLE001
                             _LOGGER.debug("派生信号 %s 计算失败: %s", _k, _err)
 
-                data["vss_polled_at"] = vss.get("polled_at")
+                if vss.get("polled_at"):
+                    data["vss_polled_at"] = vss.get("polled_at")
 
                 # ★ 2026-09-29 数据驱动的车型门控（见 __init__ 里的说明）
                 #   本批至少要拿到一些数据才计数；整批为空视为车辆离线/休眠。

@@ -423,6 +423,8 @@ class LiTaskMasterSensor(CoordinatorEntity, SensorEntity):
     """任务大师列表汇总（state=任务总数，属性含每个任务的启停与摘要）。"""
 
     _attr_has_entity_name = True
+    # ★ recorder 瘦身：任务明细是整份大字典且长期不变，不写历史库
+    _unrecorded_attributes = frozenset({"任务", "tasks"})
 
     def __init__(self, coordinator, device_info, vin: str) -> None:
         super().__init__(coordinator)
@@ -578,6 +580,13 @@ class LiCarSensor(CoordinatorEntity, RestoreSensor):
     """理想车传感器 (在线状态 + 实时信号)"""
 
     _attr_has_entity_name = True
+    # ★ recorder 瘦身（2026-12-16）：以下属性每轮轮询都变 / 是静态大表，
+    #   写进 history 只会让 DB 暴涨（138 个 sensor × 每轮一行 ≈ 8k 行/小时）。
+    #   _unrecorded_attributes 只影响 recorder 写库，运行时属性照旧可读。
+    _unrecorded_attributes = frozenset({
+        "数据年龄", "轮询时间", "车型能力", "车型", "车系",
+        "上报时间", "GPS时间",
+    })
 
     def __init__(self, coordinator, description, device_info, vin: str) -> None:
         super().__init__(coordinator)

@@ -190,6 +190,9 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     return True
 
 
+_SERVER_PATCH = "s2"   # ★ 2026-12-16 本地补丁标记（sensor.py recorder 瘦身）；前端右上角徽标会显示，用于核对替换是否生效
+
+
 def _integration_version() -> str:
     """集成版本号（读 manifest.json）—— 给前端资源做 cache-buster。"""
     try:
@@ -217,7 +220,10 @@ class LiXiangAssetVersionView(HomeAssistantView):
 
     async def get(self, request: web.Request) -> web.Response:
         return web.Response(
-            text=f'window.__LX_ASSET_V__="{_integration_version()}";\n',
+            text=(
+                f'window.__LX_ASSET_V__="{_integration_version()}";\n'
+                f'window.__LX_SERVER_PATCH__="{_SERVER_PATCH}";\n'
+            ),
             content_type="application/javascript")
 
 

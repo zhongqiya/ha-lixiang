@@ -560,14 +560,20 @@ const STYLE = `
   lixiang-app-home { display:block;
     --lx-blue:#0A58F6; --lx-t1:#1A1A1A; --lx-t2:#666; --lx-t3:#9A9A9A;
     --lx-green:#34C759; --lx-orange:#FF9500; --lx-red:#FF3B30;
-    --lx-card:#F7F7F9; --lx-bg:#FFF; --lx-line:#F0F0F2;
+    /* ★ 2026-12-16 车主定制：原本 --lx-bg 与 --lx-card 都是白/近白，
+       卡片边界完全看不出来。改为「淡底 + 白卡 + 阴影」三层关系。 */
+    --lx-card:#FFFFFF; --lx-bg:#EEF1F6; --lx-line:#E3E7EE;
+    --lx-sunken:#F3F5F9;
+    --lx-cshadow:0 1px 2px rgba(17,24,39,.04), 0 4px 14px rgba(17,24,39,.06);
     /* ★ 与深色块同名成对 —— 弹窗/toast 跟随主题 */
     --lx-surface:#FFF; --lx-on-surface:#111418;
     --lx-invert-bg:#1b1f27; --lx-invert-fg:#FFF;
     --lx-toast-bg:rgba(0,0,0,.84); --lx-toast-fg:#fff; }
   @media (prefers-color-scheme: dark) {
     lixiang-app-home { --lx-t1:#F2F2F7; --lx-t2:#AEAEB2; --lx-t3:#8E8E93;
-            --lx-card:#1C1C1E; --lx-bg:#000; --lx-line:#2C2C2E; --lx-blue:#4C9AFF;
+            --lx-card:#1C1C1E; --lx-bg:#0B0B0D; --lx-line:#2C2C2E; --lx-blue:#4C9AFF;
+            --lx-sunken:#2C2C2E;
+            --lx-cshadow:0 1px 2px rgba(0,0,0,.5), 0 6px 18px rgba(0,0,0,.45);
             /* ★ 2026-10-20：补「反转面」变量 —— 弹窗/toast 用。
                硬编码 #fff 在深色下会是刺眼白块（车主可感知）。 */
             --lx-surface:#1C1C1E;      /* 弹窗底（深色下与卡片一致）*/
@@ -589,9 +595,29 @@ const STYLE = `
     font-family:"Licium",-apple-system,"PingFang SC",sans-serif;
     -webkit-tap-highlight-color:transparent; }
   .root[data-theme="light"] { --lx-t1:#1A1A1A; --lx-t2:#666; --lx-t3:#9A9A9A;
-    --lx-card:#F7F7F9; --lx-bg:#FFF; --lx-line:#F0F0F2; --lx-blue:#0A58F6; }
+    --lx-card:#FFFFFF; --lx-bg:#EEF1F6; --lx-line:#E3E7EE; --lx-blue:#0A58F6;
+    --lx-sunken:#F3F5F9;
+    --lx-cshadow:0 1px 2px rgba(17,24,39,.04), 0 4px 14px rgba(17,24,39,.06); }
   .root[data-theme="dark"] { --lx-t1:#F2F2F7; --lx-t2:#AEAEB2; --lx-t3:#8E8E93;
-    --lx-card:#1C1C1E; --lx-bg:#000; --lx-line:#2C2C2E; --lx-blue:#4C9AFF; }
+    --lx-card:#1C1C1E; --lx-bg:#0B0B0D; --lx-line:#2C2C2E; --lx-blue:#4C9AFF;
+    --lx-sunken:#2C2C2E;
+    --lx-cshadow:0 1px 2px rgba(0,0,0,.5), 0 6px 18px rgba(0,0,0,.45); }
+
+  /* ★ 2026-12-16 车主定制（①）：整块面板描边。
+     用【inset】box-shadow 而不是 border/外阴影：
+       · border 会改变 100% 宽度的盒模型，并让 sticky 抬头错位 1px
+       · 外阴影会被外层 lixiang-app-home 的 overflow-x:clip 从左右切掉（只剩上下，很怪）
+       · inset 阴影画在内部，不参与布局，也不受 clip 影响 */
+  /* ★ 2026-12-17 车主定制（⑥）：整套面板的四个外角必须圆 —— 车主连续两轮反馈
+     "四周仍然是方角"。根因不是 .card（它一直有 22px），而是最外轮廓：
+       · lixiang-app-home / .root 只有 16px，且 .root 那条 1px inset 描边是
+         【矩形】，它围着整个组件画了一圈直角边框，视觉上就是"四周方角"；
+       · .head 背景色铺满整宽、无圆角 → 上两角被灰/白矩形填死。
+     这里把最外轮廓统一到与卡片一致的 22px，并给 .head 补上两角。
+     （JS 侧还有 _radiusFix() 做内联 + 祖先变量兜底，防主题把圆角设成 0） */
+  lixiang-app-home { border-radius:22px; }
+  .root { border-radius:22px;
+          box-shadow:inset 0 0 0 1px var(--lx-line); }
 
   /* ★ 2026-10-09（用户要求）：抬头固定 —— 滚动时头部（车型/续航/状态）不再消失。
      · .head 粘顶；粘顶后收紧成单行 + 隐藏缩略 3D，避免固定头部占掉半屏
@@ -603,6 +629,7 @@ const STYLE = `
          · 顶栏被 HA 自动隐藏时（窄屏下滚）→ 归零，否则会留一条空白
          · 滚动容器顶边已在顶栏之下（桌面布局）→ 归零，不需要避让 */
   .head { position:sticky; top:var(--lx-head-top, 0px); z-index:30; background:var(--lx-bg);
+          border-radius:22px 22px 0 0;
           padding:8px 20px 0;
           transition:top .18s ease, box-shadow .2s, padding .2s, background .2s; }
   .root.stuck .head { padding-bottom:8px; border-bottom:1px solid var(--lx-line);
@@ -623,19 +650,20 @@ const STYLE = `
   .badge.warn { color:#8A5300; background:rgba(232,163,60,.16); }
   .badge-sentry { color:#0A58F6; background:rgba(10,88,246,.10); }
   /* ★ 地图卡拍照按钮（官方 HomeControlMapPhoto） */
-  .loc .map .shot { position:absolute; right:8px; top:50%; transform:translateY(-50%);
-                    width:34px; height:34px; border-radius:50%; background:#fff; border:0;
+  .loc .map .shot { position:absolute; right:12px; top:12px;
+                    width:42px; height:42px; border-radius:50%; background:#fff; border:0;
                     display:flex; align-items:center; justify-content:center; cursor:pointer;
                     box-shadow:0 2px 8px rgba(16,20,28,.2); padding:0; }
-  .loc .map .shot img { width:18px; height:18px; }
+  .loc .map .shot img { width:21px; height:21px; }
   /* ★ 空调卡座椅图（2026-10-21 改为官方素材，对齐 App）
      旧：自绘 SVG、right:-6/bottom:-10、104×110 —— 又不像又压住快捷键文字。
      新：官方 icon_seat1/2/3.webp（20×36 原始尺寸，等比例放大到 ~34×61），
          放在右侧中部、opacity .9，且【绝不覆盖】底部 .acrow 文字区。 */
-  .ac .seatart { position:absolute; right:10px; top:50%;
-                 transform:translateY(-52%);
-                 width:34px; height:61px; object-fit:contain;
-                 opacity:.92; pointer-events:none; }
+  /* ★ 2026-12-16 车主定制（⑥）：座椅插画改为从官方 App 截图采集的整幅座椅
+     （home_ac_seat.png，已做去底处理），贴右下角、由卡片 overflow:hidden 裁切，复刻 App 观感。 */
+  .ac .seatart { position:absolute; right:2px; bottom:0;
+                 width:52%; height:auto; object-fit:contain;
+                 pointer-events:none; z-index:1; }
   .plug { display:inline-flex; align-items:center; gap:3px; margin-left:8px;
           vertical-align:middle; font-size:11px; padding:2px 7px; border-radius:8px;
           color:#0A7B3E; background:rgba(10,123,62,.10); }
@@ -648,15 +676,22 @@ const STYLE = `
      结果是**一滚动小图就消失**，车主反馈「标题抬头固定做的不是很好」。
      现在粘顶时保留小图（这才是 App 的行为）。 */
   .hrow { display:flex; align-items:flex-start; gap:10px; }
+  /* ★ 2026-12-16 版本徽标（右上角）：前端构建号 / 后端补丁号，用于核对替换是否生效 */
+  .vtag { position:absolute; top:1px; right:8px; z-index:2;
+          font-size:9.5px; line-height:1.4; letter-spacing:.2px;
+          color:var(--lx-t3); background:var(--lx-sunken);
+          border:1px solid var(--lx-line); border-radius:6px;
+          padding:1px 6px; white-space:nowrap;
+          pointer-events:none; -webkit-user-select:none; user-select:none; }
   .hleft { flex:1; min-width:0; }
-  .title { font-size:25px; font-weight:600; letter-spacing:.2px; line-height:1.15; }
+  .title { font-size:26px; font-weight:600; letter-spacing:.2px; line-height:1.15; }
   .ranges { display:flex; align-items:baseline; gap:14px; margin-top:8px; flex-wrap:wrap; }
   .rg { display:flex; align-items:baseline; gap:4px; }
   .rg img { width:17px; height:17px; transform:translateY(2px); }
-  .rg .v { font-family:"LxNum",sans-serif; font-size:17px; font-weight:600; }
+  .rg .v { font-family:"LxNum",sans-serif; font-size:18px; font-weight:600; }
   .rg .v.na { color:var(--lx-t3); font-size:15px; }
-  .rg .u { font-size:12px; color:var(--lx-t3); }
-  .parked { font-size:14px; color:var(--lx-t3); margin-top:5px; }
+  .rg .u { font-size:13px; color:var(--lx-t3); }
+  .parked { font-size:15px; color:var(--lx-t3); margin-top:5px; }
   .mini { width:150px; height:96px; flex:0 0 auto; border-radius:12px;
           overflow:hidden; display:none; align-items:center; justify-content:center;
           cursor:pointer; transition:transform .15s; }
@@ -679,29 +714,41 @@ const STYLE = `
   .big3d img { display:block; width:84%; margin:0 auto; height:100%; object-fit:contain; object-position:50% 62%; }
 
   /* minmax(0,1fr)：裸 1fr 的默认 min-width:auto 会让长内容撑破容器 → 手机右侧溢出 */
-  .quick { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px;
-           padding:18px 12px 0; }
+  .quick { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:22px 6px;
+           padding:18px 10px 2px; }
   /* ★ 车型无快捷功能时的空态（2026-10-11） */
   .qempty { grid-column:1/-1; padding:22px 10px; text-align:center;
             color:var(--lx-t3,#9A9A9A); font-size:13px; }
-  .q { display:flex; flex-direction:column; align-items:center; gap:8px;
+  .q { display:flex; flex-direction:column; align-items:center; gap:10px;
        min-height:52px; padding:6px 0 4px; border-radius:16px; cursor:pointer;
        position:relative; transition:background .15s; }
   .q:hover { background:var(--lx-card); }
   .q:focus-visible { outline:2px solid var(--lx-blue); outline-offset:2px; }
-  .q .c { width:56px; height:56px; border-radius:50%; background:var(--lx-bg);
-          border:1.5px solid var(--lx-line); display:flex; align-items:center;
-          justify-content:center; transition:transform .13s, border-color .18s, box-shadow .18s; }
+  .q .c { width:76px; height:76px; border-radius:50%; background:var(--lx-card);
+          border:1px solid var(--lx-line); box-shadow:0 1px 3px rgba(17,24,39,.05);
+          display:flex; align-items:center; justify-content:center;
+          transition:transform .13s, border-color .18s, box-shadow .18s; }
   .q:hover .c { border-color:#D8D8DC; box-shadow:0 2px 10px rgba(0,0,0,.06); }
   .q:active .c { transform:scale(.9); }
-  .q .c img { width:28px; height:28px; pointer-events:none; }
-  .q .n { font-size:12px; color:var(--lx-t2); line-height:1.1; }
+  .q .c img { width:30px; height:30px; pointer-events:none; }
+  /* ★ 2026-12-17 车主定制（⑧）：5 个字的标签（方向盘加热/后视镜加热）会换行。
+     字号 18 → 15，并禁止折行（换行比略窄更难看）；窄容器里再降一档（见容器查询）。 */
+  .q .n { font-size:15px; color:var(--lx-t2); line-height:1.15;
+          white-space:nowrap; letter-spacing:-.1px; }
   /* ★ 2026-10-14 官方同款：激活 = 实心深色圆（配官方白色 *_on_* 图标）；
      未激活 = 空心圆（配深色线稿图标）。原来是"蓝圈+浅蓝底"，与官方不一致。 */
   .q.on .c { border-color:#1b1f27; background:#1b1f27; box-shadow:0 2px 10px rgba(16,20,28,.22); }
   .q.on .n { color:#111418; font-weight:600; }
+  /* ★ 车主定制（⑤）：方向盘加热 / 极速制热 的官方 *_on_* 图标是蓝橙彩色 →
+     激活态用「白底 + 蓝圈 + 蓝/橙图标」，不用实心黑圆（否则看不清）。 */
+  .q[data-key="steer_heat"].on .c,
+  .q[data-key="ac_fast_hot"].on .c { background:#fff; border-color:var(--lx-blue);
+      box-shadow:0 2px 10px rgba(10,88,246,.22); }
+  /* ★ 2026-12-17 车主定制（⑦）：方向盘加热用的官方图标本身四周留白多，
+     在 76px 圆钮里显得比其它图标小一圈 → 单独放大 50%（30px → 45px）。 */
+  .q[data-key="steer_heat"] .c img { width:45px; height:45px; }
   .q.busy .c { border-color:var(--lx-blue); }
-  .q .sp { position:absolute; top:16px; width:26px; height:26px; border-radius:50%;
+  .q .sp { position:absolute; top:25px; width:26px; height:26px; border-radius:50%;
            border:2.5px solid rgba(10,88,246,.2); border-top-color:var(--lx-blue);
            animation:spin .7s linear infinite; display:none; }
   .q.busy .sp { display:block; }
@@ -713,7 +760,7 @@ const STYLE = `
             opacity:0; transition:opacity .2s; white-space:nowrap; }
   .q.done .sub { opacity:1; }
 
-  .chev { display:flex; justify-content:center; padding:10px 0 2px; cursor:pointer; }
+  .chev { display:none; justify-content:center; padding:10px 0 2px; cursor:pointer; }
   .chev img { width:22px; height:22px; opacity:.55; transition:transform .25s; }
   .root.collapsed3d .chev img { transform:rotate(180deg); }
   /* ★ 2026-10-16 车主（两次澄清后定稿）：
@@ -724,11 +771,11 @@ const STYLE = `
        再按收起。车模完全不归它管 —— 车模只由滚动（上滑收起/下拉展开）驱动；
        右上角小车图是车模自己的开关。
      → 可用项 ≤4 时箭头无意义，_renderQuick 里会把它藏起来。 */
-  .root:not(.quick-open) .quick > .q:nth-child(n+5) { display:none; }
+  /* ★ 车主定制（⑤）：8 个快捷全部常显 —— 删除原来的"默认只显示前 4 个"规则 */
   .root.quick-open .chev img { transform:rotate(180deg); }
 
-  .wrap { padding:12px 20px 0; display:grid; gap:12px; }
-  .row2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+  .wrap { padding:12px 20px 0; display:grid; gap:14px; --lx-rowH:clamp(200px, 52cqw, 252px); }
+  .row2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
   /* ★ 2026-10-21 修复：右列是【单列两行】（电量在上、哨兵在下，等高）。
      它带 .row2 类是为了复用拖拽能力，但 .row2 的
      grid-template-columns:repeat(2,1fr) 会把它变成【两列并排】——
@@ -741,7 +788,8 @@ const STYLE = `
        视觉上与功能卡行高一致）。用 var 统一，避免两处写死不同步。 */
   .row2.row2-stack { grid-template-columns:minmax(0,1fr);
                      grid-template-rows:repeat(2,minmax(0,1fr)); }
-  .row2.row2-stack > .card { min-height:0; height:100%; box-sizing:border-box; }
+  .row2.row2-stack > .card { flex:1 1 0; min-height:78px; height:auto;
+                             box-sizing:border-box; }
   /* 右列单卡目标高度 = 功能卡(.entry)的可视高度。
      96px 来自：min-height 64 + padding(16*2) = 96（box-sizing 默认 content-box，
      加到 min-height 上）。这里给右列整体定高，两卡各 1fr 均分。 */
@@ -764,10 +812,19 @@ const STYLE = `
      ★ 但右列单卡有【最小可用高度】—— 电量卡要放「图标 + 数字 + 标签」，
        低于 ~72px 文字会被裁。故用 max() 兜底：
        正常字号下跟随功能卡高度；极窄/极小字号时保证不低于 72px。 */
-  .row2.row2-stack { height:calc(max(var(--lx-entry-h, 96px), 72px) * 2 + 12px);
-                     min-height:0 !important; }
-  .card { background:var(--lx-card); border-radius:18px; padding:16px;
-          cursor:pointer; transition:transform .13s, box-shadow .18s; position:relative; }
+  /* ★ 2026-12-17 车主定制（⑫）：右列改为 flex 等高。
+     原实现把总高写死成 calc(max(--lx-entry-h,72)*2+14)，
+     一旦 --lx-entry-h 实测偏小（窄屏/HA 手机 App/主题字号不同），
+     两格各占 1fr 就被压到 45~60px → 电量「剩余电量」与哨兵「未激活」
+     直接被挤出卡片外（车主截图实证：文字掉到卡下方）。 
+     改为 flex column + flex:1 1 0：两卡严格等高，且高度由内容撑开，
+     任何容器宽度下都不会把字挤出去。 */
+  .row2.row2-stack { display:flex !important; flex-direction:column !important;
+                     gap:14px; height:auto !important; min-height:0 !important; }
+  .card { background:var(--lx-card); border-radius:22px; padding:16px;
+          box-shadow:var(--lx-cshadow, 0 1px 2px rgba(17,24,39,.04), 0 4px 14px rgba(17,24,39,.06));
+          cursor:pointer; transition:transform .13s, box-shadow .18s; position:relative;
+          box-sizing:border-box; }
   .card:hover { box-shadow:0 3px 14px rgba(0,0,0,.07); }
   .card:active { transform:scale(.985); }
   .card:focus-visible { outline:2px solid var(--lx-blue); outline-offset:2px; }
@@ -776,54 +833,58 @@ const STYLE = `
      从车主截图量得：温度卡/位置卡约 180x183（**近正方形**）、里程卡约 180x213。
      此前写死 150px → 卡片偏扁（比 App 矮约 20%）。改用 clamp 随视口缩放，
      窄屏不过高、宽屏不过矮。 */
-  .ac { min-height:clamp(168px, 46vw, 200px); display:flex; flex-direction:column;
-        justify-content:space-between; 
-             position:relative; overflow:hidden; }
-  .ac .temp { font-family:"LxNum"; font-size:30px; font-weight:600; line-height:1.1; }
-  .ac .temp sup { font-size:15px; font-weight:500; }
-  .ac .target { font-size:11.5px; color:var(--lx-t3); margin-top:3px; }
-  /* 风扇：右上角标（不占布局空间）*/
-  .ac .fan { position:absolute; right:14px; top:14px; width:34px; height:34px;
-             border-radius:50%; background:var(--lx-bg); display:flex;
-             align-items:center; justify-content:center;
-             box-shadow:0 1px 4px rgba(0,0,0,.06); }
-  .ac .fan img { width:18px; height:18px; }
+  /* ★ 2026-12-16 车主定制（⑥）：空调卡对齐原厂 App —— 固定高度（近正方形 ~180×187）、
+     大号温度 + 目标温度、左下角圆形风扇键、右下角整幅座椅插画。 */
+  .ac { height:var(--lx-rowH, 190px); display:block; padding:16px; position:relative; overflow:hidden; }
+  .ac .temp { position:relative; z-index:2; font-family:"LxNum"; font-size:38px; font-weight:600;
+              line-height:1.08; letter-spacing:.2px; }
+  .ac .temp sup { font-size:18px; font-weight:500; margin-left:1px; }
+  .ac .target { position:relative; z-index:2; font-size:17px; color:var(--lx-t3); margin-top:6px; }
+  /* 风扇：左下角圆形按钮（对齐 App）*/
+  .ac .fan { position:absolute; left:16px; bottom:36px; width:60px; height:60px;
+             border-radius:50%; background:var(--lx-sunken); border:0;
+             display:flex; align-items:center; justify-content:center;
+             box-shadow:0 2px 8px rgba(17,24,39,.07); z-index:2; }
+  .ac .fan img { width:34px; height:34px; opacity:.75; }
   /* ★ 2026-10-14 官方同款：空调开启时风扇 **蓝底 + 白图标 + 转动**。
      官方资源本就是配套的：ic_home_fan_off = 深灰(浅底)、ic_home_fan_on = 纯白(蓝底)。 */
-  .ac .fan.on { background:var(--lx-blue); box-shadow:0 2px 10px rgba(10,88,246,.35); }
-  .ac .fan.on img { animation:spin 1.6s linear infinite; }
+  .ac .fan.on { background:var(--lx-blue); border-color:var(--lx-blue); box-shadow:0 2px 10px rgba(10,88,246,.35); }
+  .ac .fan.on img { animation:spin 1.6s linear infinite; opacity:1; }
   .ac .fan.spin img { animation:spin 1.6s linear infinite; }
   /* 功能 chip：单行等分，不换行 */
   .ac .acrow { display:flex; gap:5px; margin-top:10px; }
   .ac .chip { flex:1; display:inline-flex; align-items:center; justify-content:center;
               gap:3px; font-size:10.5px; padding:5px 2px; border-radius:8px;
-              background:var(--lx-bg); color:var(--lx-t3);
+              background:var(--lx-sunken, var(--lx-bg)); color:var(--lx-t3);
               border:1px solid var(--lx-line); transition:.2s; white-space:nowrap; }
   .ac .chip img { width:12px; height:12px; opacity:.7; flex:0 0 auto; }
   .ac .chip.on { background:rgba(10,88,246,.08); border-color:var(--lx-blue);
                  color:var(--lx-blue); }
   .ac .chip.on img { opacity:1; }
-  .loc { min-height:clamp(168px, 46vw, 200px); display:flex; flex-direction:column;
-         overflow:hidden; }
-  .loc .map { flex:1; border-radius:12px; background:#E8EEF4; overflow:hidden;
-              position:relative; min-height:clamp(96px, 26vw, 120px); }
+  /* ★ 2026-12-16 车主定制（⑥）：位置卡对齐原厂 App —— 地图铺满整卡（含圆角），
+     地址作为底部白色渐隐浮层压在地图上（两行省略），拍照按钮移到右上角。 */
+  .loc { height:var(--lx-rowH, 190px); padding:0; overflow:hidden; position:relative; }
+  .loc .map { position:absolute; inset:0; border-radius:inherit; background:#E8EEF4; overflow:hidden; }
   .loc .map iframe { width:100%; height:100%; border:0; }
   /* ── 自建地图（高德瓦片，免 key/免登录）── */
   .loc .map .tiles { position:absolute; inset:0; overflow:hidden; cursor:pointer; }
   .loc .map .tiles img { position:absolute; width:256px; height:256px;
                          user-select:none; pointer-events:none; }
   /* 车标：小车图形（对齐 App），小尺寸表达"车辆位置" */
-  .loc .map .puck { position:absolute; width:18px; height:18px; margin:-9px 0 0 -9px;
+  .loc .map .puck { position:absolute; width:80px; height:44px; margin:-22px 0 0 -40px;
                     display:flex; align-items:center; justify-content:center;
                     pointer-events:none; z-index:3; }
-  .loc .map .puck img { width:18px; height:18px;
-                        filter:drop-shadow(0 1px 3px rgba(0,0,0,.4)); }
+  .loc .map .puck img { width:44px; height:auto; transform:rotate(-90deg);
+                        filter:drop-shadow(0 2px 5px rgba(0,0,0,.35)); }
   .loc .map .ph { position:absolute; inset:0; display:flex; flex-direction:column;
                   align-items:center; justify-content:center; text-align:center;
                   font-size:11px; color:var(--lx-t3); line-height:1.5; padding:0 12px; }
-  .loc .addr { display:flex; align-items:flex-start; gap:6px; margin-top:10px; }
-  .loc .addr img { width:15px; height:15px; flex:0 0 auto; margin-top:2px; }
-  .loc .addr span { font-size:12.5px; color:var(--lx-t2); line-height:1.4;
+  .loc .addr { position:absolute; left:0; right:0; bottom:0; z-index:4;
+               display:flex; align-items:flex-start; gap:6px;
+               padding:28px 14px 12px; pointer-events:none;
+               background:linear-gradient(180deg, rgba(255,255,255,0) 0%, var(--lx-card) 74%); }
+  .loc .addr img { width:19px; height:19px; flex:0 0 auto; margin-top:2px; }
+  .loc .addr span { font-size:15px; color:var(--lx-t2); line-height:1.45;
                     display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;
                     overflow:hidden; }
   /* 里程卡比上排略高（App 约 213px）—— 右列是「电量 + 哨兵」两张堆叠 */
@@ -843,20 +904,20 @@ const STYLE = `
   /* ★ 2026-10-20：给 .cap 一个通用基线 —— 此前只有 .mile .cap 有定义，
      .batt .cap 等落到 div 默认（16px/深色），与里程卡完全不协调。
      （真浏览器审计发现：mile.cap 13px/#9A9A9A vs batt.cap 16px/#1A1A1A）*/
-  .cap { font-size:13px; color:var(--lx-t3); margin-top:4px; line-height:1.3; }
-  .mile .big { font-family:"LxNum","Licium"; font-size:30px; font-weight:600; line-height:1.1; }
-  .mile .big small { font-size:14px; font-weight:500; color:var(--lx-t2); margin-left:3px; }
-  .mile .cap { font-size:13px; color:var(--lx-t3); margin-top:4px; }
-  .mile .chart { margin-top:10px; height:46px; position:relative; }
+  .cap { font-size:14px; color:var(--lx-t3); margin-top:5px; line-height:1.3; }
+  .mile .big { font-family:"LxNum","Licium"; font-size:38px; font-weight:600; line-height:1.1; }
+  .mile .big small { font-size:16px; font-weight:500; color:var(--lx-t2); margin-left:4px; }
+  .mile .cap { font-size:15px; color:var(--lx-t3); margin-top:4px; }
+  .mile .chart { margin-top:10px; height:66px; position:relative; }
   .mile .chart::after { content:""; position:absolute; left:0; right:0; bottom:0;
                         height:1px; background:var(--lx-line); }
   .mile .chart svg { width:100%; height:100%; display:block; }
   /* ★ 柱状图（对齐 App）：每个数据点一根等宽柱子 */
-  #sparkbars rect { fill:#9A9AA0; }
+  #sparkbars rect { fill:#3F434B; }
   #sparkbars rect[data-zero] { fill:transparent; }     /* 0 值不画柱子（不留脏点） */
-  #sparkgrid line { stroke:var(--lx-line); stroke-width:0.4; }
-  .mile .axis { display:flex; justify-content:space-between; font-size:10px;
-                color:var(--lx-t3); margin-top:3px; }
+  #sparkgrid line { stroke:var(--lx-line); stroke-width:0.35; stroke-dasharray:1.8 2.6; }
+  .mile .axis { display:flex; justify-content:space-between; font-size:13px;
+                color:var(--lx-t3); margin-top:4px; }
   /* ★ 2026-10-21：右列压到与功能卡等高(64)后，电量卡内容放不下，
      出现"剩余电量"标签被裁。缩小内部尺寸让它塞进 64px：
        · 图标 26→20、大数字 30→26、行间距收紧。
@@ -868,7 +929,8 @@ const STYLE = `
   /* ★ 2026-10-21 对齐官方（截图 4.6）：
      电量卡是「图标在左 | 数字+标签在右」两列式，整体垂直居中。
      行高收紧到 1.0/1.15，确保在功能卡同高（72~96px）内完整显示不裁字。 */
-  .batt { padding:10px 14px; justify-content:center; gap:0; overflow:hidden; }
+  .batt { padding:12px 14px; justify-content:center; gap:0; overflow:hidden;
+          min-height:78px; }
   .batt .row { align-items:center; gap:8px; }
   /* ★ 实测（真浏览器）：卡内可用 48px，内容曾需 78px → 「剩余电量」被裁。
      主因是大数字行高：— 占位符继承了倍率行高，实测 .big 高达 63px。
@@ -877,57 +939,67 @@ const STYLE = `
      它们按【基线】对齐 → 行盒被撑到 70px（远超 line-height 30px），
      于是「剩余电量」被挤出卡片。
      改为 flex + baseline，把行盒高度约束为 max(30,18) = 30px。 */
-  .batt .big { font-family:"LxNum","Licium"; font-size:26px; font-weight:600;
-               line-height:30px; display:flex; align-items:baseline; gap:1px; }
+  .batt .big { font-family:"LxNum","Licium"; font-size:27px; font-weight:600;
+               line-height:31px; display:flex; align-items:baseline; gap:1px; }
   .batt .lbl { font-size:12px; line-height:15px; margin-top:1px; }
   .batt .row { display:flex; align-items:center; gap:8px; }
-  .batt .lbl { font-size:12px; line-height:1.25; }
+  .batt .lbl { font-size:15px; line-height:1.25; }
   /* 充电中的剩余时间（App 同款：小字 + 闪电） */
   .batt .batt-remain { display:flex; align-items:center; gap:4px; margin-top:6px;
                        font-size:12px; color:var(--lx-t2); }
   .batt .batt-remain .ic { font-size:11px; }
-  .batt .row img { width:20px; height:20px; }
+  .batt .row img { width:30px; height:30px; }
   /* ★ 2026-10-20：与 .mile 统一为 30px —— 相邻两卡数字大小不同会显得没对齐。
      （真浏览器审计发现：mile 30px / batt 28px）*/
   /* （已合并到上方 .batt .big 规则 —— 重复声明会互相覆盖，
      曾导致 line-height 修正失效、文字被裁）*/
-  .batt .big small { font-size:15px; font-weight:500; color:var(--lx-t2); }
-  .sentry { display:flex; align-items:center; gap:12px; min-height:76px; }
-  .sentry img { width:26px; height:26px; }
-  .sentry .t { font-size:15px; }
-  .sentry .s { font-size:12px; color:var(--lx-t3); margin-top:3px; }
+  .batt .big small { font-size:16px; font-weight:500; color:var(--lx-t2); }
+  /* ★ 2026-12-17 车主定制（⑫）：哨兵卡排版加固。
+     车主："文字排列不正确" —— 实机截图为【图标在上、标题居中、状态掉到卡外】。
+     说明该 flex 容器在实机被压成了块级/列向。这里把方向、换行、溢出
+     全部显式钉死，不再依赖外部计算出来的高度。 */
+  .sentry { display:flex !important; flex-direction:row !important;
+            flex-wrap:nowrap !important; align-items:center !important;
+            gap:10px; min-height:78px; padding:12px 14px;
+            box-sizing:border-box; overflow:hidden; }
+  .sentry img { width:32px; height:32px; flex:0 0 auto; flex-shrink:0;
+                filter:brightness(0); opacity:.9; }
+  @media (prefers-color-scheme: dark) { .sentry img { filter:brightness(0) invert(1); } }
+  .root[data-theme="light"] .sentry img { filter:brightness(0); }
+  .root[data-theme="dark"] .sentry img { filter:brightness(0) invert(1); }
+  .sentry .t { font-size:17px; font-weight:500; white-space:nowrap;
+               overflow:hidden; text-overflow:ellipsis; line-height:1.25; }
+  .sentry .s { font-size:14px; color:var(--lx-t3); margin-top:2px;
+               white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+               line-height:1.25; }
+  .sentry.on img { filter:none; }
   .sentry.on .t { color:var(--lx-blue); }
-  .sentry .tx { min-width:0; flex:1; }
-  /* 卡内一键开关（与页面顶部的开关同一语义；点击不冒泡到卡片导航） */
-  .sentry .ssw { flex:0 0 auto; width:38px; height:22px; border:none; padding:0;
-                 border-radius:11px; background:#D9DCE1; position:relative;
-                 cursor:pointer; transition:background .16s; }
-  .sentry .ssw i { position:absolute; top:2px; left:2px; width:18px; height:18px;
-                   border-radius:50%; background:#FFF; transition:transform .16s;
-                   box-shadow:0 1px 3px rgba(0,0,0,.18); }
-  .sentry .ssw.on { background:var(--lx-blue); }
-  .sentry .ssw.on i { transform:translateX(16px); }
-  .sentry .ssw:disabled { opacity:.5; cursor:default; }
+  .sentry .tx { min-width:0; flex:1 1 auto; overflow:hidden; }
+  /* ★ 2026-12-17 车主定制（⑩）：卡内那个小开关属于「哨兵次级页面」，
+     首级卡片只是入口，不再放开关（车主明确要求）→ 对应样式一并移除。
+     去掉开关后文字区宽出 46px，"哨兵模式"可以稳定单行。 */
+  .sentry .s { white-space:nowrap; }
 
   /* ★ 2026-10-28 入口区：**固定两列，卡片自适应缩放**（与官方 App 一致）。
      车主："App 在手机上显示两列，会自动缩放" —— 因此不按宽度加列。
      minmax(0,1fr) 让每列随容器等比伸缩；min-width:0（见 .wrap > * 规则）
      保证文字不撑破格子。 */
-  .entries { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+  .entries { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
   /* ★ 2026-10-21：功能卡高度变量 —— 右列（电量/哨兵）与功能卡等高，
      统一由它推导，避免两处写死后不同步。 */
   .root { --lx-entry-h:96px; }
-  .entry { background:var(--lx-card); border-radius:18px; padding:16px;
+  .entry { background:var(--lx-card); border-radius:22px; padding:16px 18px;
+           box-shadow:var(--lx-cshadow, 0 1px 2px rgba(17,24,39,.04), 0 4px 14px rgba(17,24,39,.06));
            display:flex; align-items:center; gap:12px; cursor:pointer;
            min-height:64px; box-sizing:border-box;
            transition:transform .13s, box-shadow .18s; }
   .entry:hover { box-shadow:0 3px 14px rgba(0,0,0,.07); }
   .entry:active { transform:scale(.985); }
   .entry:focus-visible { outline:2px solid var(--lx-blue); outline-offset:2px; }
-  .entry img.ic { width:24px; height:24px; flex:0 0 auto; }
+  .entry img.ic { width:36px; height:36px; flex:0 0 auto; }
   .entry .tx { min-width:0; }
-  .entry .nm { font-size:15px; line-height:1.2; }
-  .entry .sd { font-size:12px; color:var(--lx-t3); margin-top:3px; }
+  .entry .nm { font-size:20px; line-height:1.2; white-space:nowrap; }
+  .entry .sd { font-size:15px; color:var(--lx-t3); margin-top:3px; }
 
   /* ★ 2026-10-21 修正 .big（保留规则，去掉害人的容器样式）：
      「.big」在 DOM 里只有 2 处 —— 里程卡数值、电量卡数值，
@@ -963,11 +1035,11 @@ const STYLE = `
 
   /* ── 低电量告警 ── */
   .lowbat { margin:8px 20px 0; padding:11px 14px; border-radius:12px;
-            display:flex; align-items:center; gap:9px; font-size:12.5px;
+            display:flex; align-items:center; gap:9px; font-size:14px;
             background:rgba(255,149,0,.1); color:#B36B00; line-height:1.45; }
   .lowbat.crit { background:rgba(255,59,48,.1); color:#C0271D; }
   .lowbat img { width:17px; height:17px; flex:0 0 auto; }
-  .lowbat b { font-family:"LxNum"; font-size:14px; }
+  .lowbat b { font-family:"LxNum"; font-size:16px; }
   /* 电量数字着色 */
   .rg .v.low { color:#FF9500; }
   .rg .v.crit { color:#FF3B30; }
@@ -1019,6 +1091,13 @@ const STYLE = `
          收起态就该完全塌陷，所以这里只留展开态选择器。 */
       .root.expanded3d .big3d { height: 188px; }
       .mini { width:118px; height:78px; }
+      /* 窄容器里标签再降一档：358px 容器时列宽约 80px，14px×5 字 = 70px 有富余 */
+      .q .n { font-size:14px; }
+      /* ★ 2026-12-17：v6 把这几处字号放大后，手机宽度下会被挤断
+         （入口「车辆健康」断成两行、哨兵「未激活」竖排）→ 各降一档。 */
+      .entry img.ic { width:32px; height:32px; }
+      .entry .nm { font-size:17px; }
+      /* 卡内开关移除后，文字区宽了 46px → 哨兵标题/状态无需再降字号 */
     }
 
     /* ★ 2026-10-14：快捷键只在**很窄**时才收成 2 列。
@@ -1115,6 +1194,29 @@ const STYLE = `
       .quick { grid-template-columns: repeat(2, minmax(0,1fr)); }
       .row2 { grid-template-columns: minmax(0,1fr); }
     }
+
+    /* ★ 2026-12-16 车主定制（②）：空调卡 / 位置卡【恒定并排】。
+       诉求原文："不用侧边栏，也能像侧边栏那样排列"。
+       这里在样式表末尾用【同等特异性、更靠后】的规则把 .row2 锁回两列：
+         · 排除 .row2-stack —— 右列「电量 + 哨兵」本来就是刻意的单列两行，
+           写死两列会把它拆散（.row2 复用同一套拖拽能力的代价）。
+         · 用 :not() 而不是 !important —— 保住日后与上游版本对比的可读性。 */
+    .root .row2:not(.row2-stack) { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    /* 真正极窄（<260px）才允许收单列，否则两卡各占 120px 会挤爆文字 */
+    @container (max-width: 260px) {
+      .root .row2:not(.row2-stack) { grid-template-columns: minmax(0,1fr); }
+    }
+
+    /* ★ 2026-12-16 车主定制（④）：真凶 —— 类名冲突。
+       HA sections 视图环境里有两条全局 .card 规则（实测 getComputedStyle 命中）：
+         .card { grid-column: span min(var(--column-size,1), var(--grid-column-count)); grid-row: span var(--row-size,1); … }
+         .card { grid-column: 1 / -1; grid-row: span var(--row-size,1); max-height: 25dvh; … }
+       本组件内部卡片恰好也叫 .card，被命中后每张卡的 grid-column 变成 span 12 / 1 / -1，
+       在 .row2 的 2 列网格里各自独占一整行（网格实际被撑成 12 列：2 列 1fr + 10 列 0px），
+       所以无论怎么改 .row2 的列数都只能上下堆叠（侧边栏视图没有这套全局规则，故能并排）。
+       这里用更高特异性 + !important 中和掉。 */
+    .root .card { grid-column: auto !important; grid-row: auto !important;
+                max-height: none !important; border-radius: 22px !important; }
 `;
 
 // ★ 2026-10-11 车型适配：QUICK 是数据表，但**不再无条件全部渲染** ——
@@ -1122,47 +1224,23 @@ const STYLE = `
 //   理由：之前不支持的车也会出现入口，点了只提示"该功能尚未接入"（体验差，
 //   而且用户会以为集成坏了）。实体存在性由**服务端能力门控**决定，不是前端猜车型。
 const QUICK = [
-  // ★ 2026-10-14 车主（两次澄清）：
-  //   1) "所有的按键变化都是这样的" → 2) "我说的是空心圆和实心圆的变化"。
-  //   即状态用**圆圈**表达：未激活 = 空心圆 + 深色线稿图标；
-  //   激活 = **实心深色圆** + 白色图标（官方图资本来就是配套的：
-  //   *_off_* 是深色线稿、*_on_* 是纯白，正好配实心圆）。
-  //   标签默认保持动作名；仅官方截图已证实的「授权驾驶 → 已授权」带 onName。
+  /* ★ 2026-12-16 车主定制（⑤）：车模下快捷按钮按车主指定重排为 8 个并全部常显：
+       车锁 · 寻车 · 充电口盖 · 方向盘加热 · 极速制热 · 后视镜加热 · 尾门 · 车窗
+       图标全部取自原厂 App 素材（与车主所给截图中的图标一一对应）。
+       状态沿用官方逻辑：未激活 = 空心圆 + 深色线稿；激活 = 实心深色圆 + 白色图标
+       （方向盘加热 / 极速制热的 *_on_* 是蓝橙彩色的官方图标 → 用白底蓝圈高亮，见 STYLE）。 */
   { key:"lock",   name:"车锁",   off:"ic_home_lock_off_lisa.png",      on:"ic_home_lock_open_lisa.png" },
-  { key:"window", name:"车窗",   off:"ic_home_window_off_lisa.png",    on:"ic_home_window_on_lisa.png" },
-  { key:"trunk",  name:"尾门",   off:"ic_home_tail_w_off_2025.png",    on:"ic_home_tail_w_on_2025.png" },
-  // ★ 2026-10-09：授权驾驶是【动作】（button，cmdKey=remoteVehAuth），
-  //   可执行实体与状态显示实体分开：auth=动作，stateField=授权状态。
-  // ★ 2026-10-14 对照官方 App「车控」页截图修正：
-  //   官方在这里的按钮是 8 个（4×2），第 4 个在**已授权**时标签变成「已授权」+ 实心黑圆。
-  //   也就是说：状态**要**显示，但**标签必须跟着变** —— 只高亮而不改标签，
-  //   用户看到的就是"授权驾驶一直开着"（车主的疑问）。
-  // 官方 I18N（VehicleHomeControl）：authorization=授权驾驶 / alreadyAuthorization=已授权 /
-  // alreadyStart=已启动 / dismiss=不再提醒 → 授权按钮有**两态**且动作前要**二次确认**。
-  // ★ 2026-10-17 车主：「已授权怎么一直显示？app 上显示是授权驾驶」
-  //   根因：我们用 `Vehicle.Provision.Authorize.State`（binary_sensor.车辆授权）
-  //   当"是否已授权"的依据 —— 那个是**这台车与账号的绑定关系，长期为 on**，
-  //   于是标签永远变「已授权」。
-  //   官方包证据：它用的是 **LXVehicleBLEConnectState**（'bleConnected'/
-  //   'bleConnectionStatus'，共 55/78 处引用）—— **蓝牙连接状态**，一次性的，
-  //   下车/断连就失效；我们集成**没有** BLE 信号，无法复现。
-  //   → 拿不到真实依据就不假装有：去掉 onName，始终显示官方动作名「授权驾驶」。
-  //   （点击下发不受影响 —— 它本来就是动作按钮 remoteVehAuth。）
-  //   同样去掉 stateField（原本指向 binary_sensor.车辆授权）：没有真实 BLE 依据时
-  //   **连圆点也不该常亮**（官方只有 bleConnected 为真才高亮）。
-  { key:"auth",   name:"授权驾驶", startedName:"已启动",
-    confirm:"请在 2 分钟内上车并踩下刹车踏板，下车后请远程上锁。",
-    remember:true,
-    off:"ic_home_authorization_off_lisa.png",  on:"ic_home_authorization_on_lisa.png" },
-  { key:"summon", name:"直线召唤", unsupported:true, note:"命令走 JOB 通道，HTTP 不可达",
-    off:"ic_home_parkingout_off_lisa.png",     on:"ic_home_parkingout_on_lisa.png" },
-  { key:"find",   name:"寻车",       off:"ic_summon_lisa.png",                  on:"ic_summon_lisa.png" },
-  // optimMs：充电盖开合需数秒、状态回读慢 → 乐观值多留一会儿
+  { key:"find",   name:"寻车",   off:"ic_home_whistle_family_off_lisa.png", on:"ic_home_whistle_family_on_lisa.png" },
   { key:"port",   name:"充电口盖", optimMs:12000,
     off:"ic_home_chrgporlid_off_lisa.png",     on:"ic_home_chrgporlid_on_lisa.png" },
-  // optimMs：后视镜加热是 App 侧 660s 长命令，VSS 回读更慢
+  { key:"steer_heat", name:"方向盘加热",
+    off:"ic_widget_control_wheel_off.png",     on:"ic_widget_control_wheel_on.png" },
+  { key:"ac_fast_hot", name:"极速制热",
+    off:"ic_widget_control_fasthot_off.png",   on:"ic_widget_control_fasthot_on.png" },
   { key:"mirror", name:"后视镜加热", optimMs:60000,
     off:"ic_home_rearmirroheat_off_lisa.png",  on:"ic_home_rearmirroheat_on_lisa.png" },
+  { key:"trunk",  name:"尾门",   off:"ic_home_tail_w_off_lisa.png",   on:"ic_home_tail_w_on_lisa.png" },
+  { key:"window", name:"车窗",   off:"ic_home_window_off_lisa.png",    on:"ic_home_window_on_lisa.png" },
 ];
 
 const FALLBACK = {
@@ -1206,6 +1284,48 @@ class LixiangAppHome extends HTMLElement {
   }
 
   /** 取实体：手填配置 > 自动发现 */
+  /**
+   * ★ 2026-12-17 车主定制（⑬）：主动脉冲刷新。
+   *
+   *   车主实测结论（决定性）：从 App 打开方向盘加热后，手动执行
+   *   `homeassistant.update_entity` → 立刻变 on；从 App 关闭 → 再刷 → 立刻变 off。
+   *   ⇒ 数据源完全正常，缺的只是**时机**：默认轮询 60s 一次，
+   *     用户从 App 操作完切回 HA，看到的是最长 1 分钟前的旧帧，观感就是"不反馈"；
+   *     而实体在 HA 里又不可能被"推"——理想云端没有可订阅的推送通道。
+   *
+   *   做法：页面可见时每 20s 对**任意一个** lixiang 实体调一次 update_entity。
+   *     一次刷新 = coordinator 重建整份 vss → 8 个按钮一起更新，不是逐个刷。
+   *     切到后台立刻停（visibilityState 判断），不产生后台流量。
+   *   注意：不设 force 时按 12s 节流，避免 HA 状态高频更新时打爆云端接口。
+   */
+  _pulse(force) {
+    const h = this._hass;
+    if (!h || typeof h.callService !== "function") return;
+    const now = Date.now();
+    if (!force && now - (this._pulseAt || 0) < 12000) return;
+    this._pulseAt = now;
+    let eid = this._pulseEid;
+    if (!eid || !h.states || !h.states[eid]) {
+      eid = null;
+      for (const d of QUICK) {
+        const id = this._eidIn("quick", d.key);
+        if (id && h.states && h.states[id]) { eid = id; break; }
+      }
+      this._pulseEid = eid;
+    }
+    if (!eid) return;
+    try {
+      h.callService("homeassistant", "update_entity", { entity_id: eid });
+    } catch (e) { /* 刷新失败不影响界面 */ }
+  }
+
+  _startPulse() {
+    if (this._pulseTimer) return;
+    this._pulseTimer = setInterval(() => {
+      if (document.visibilityState === "visible") this._pulse();
+    }, 20000);
+  }
+
   _eid(field) {
     const c = this._config || {};
     const manual = c[field];
@@ -1315,7 +1435,16 @@ class LixiangAppHome extends HTMLElement {
     if (config.icon_base) __iconBase = config.icon_base;
     if (config.font_base) __fontBase = config.font_base; this._busy = {}; this._optim = {}; this._built = false;
   }
-  set hass(hass) { this._hass = hass; if (!this._built) this._build(); this._update(); }
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (!this._built) this._build();
+    this._update();
+    /* ★ 2026-12-17 车主定制（⑬）：页面装好 / 重新可见时先拉一次真实状态，
+       否则打开页面看到的仍是上一轮轮询的旧帧。 */
+    this._startPulse();
+    if (first) this._pulse(true);
+  }
   getCardSize() { return 22; }
 
   disconnectedCallback() {
@@ -1325,6 +1454,7 @@ class LixiangAppHome extends HTMLElement {
     }
     if (this._cleanupScroll) { this._cleanupScroll(); this._cleanupScroll = null; }
     if (this._poll) { clearInterval(this._poll); this._poll = null; }
+    if (this._pulseTimer) { clearInterval(this._pulseTimer); this._pulseTimer = null; }
   }
 
   /** 当前滚动量。
@@ -1491,6 +1621,7 @@ class LixiangAppHome extends HTMLElement {
           </div>
           <div class="mini" id="mini" role="button" tabindex="0" aria-label="展开车辆 3D"></div>
         </div>
+        <span class="vtag" id="v-tag">前端 c5 · 后端 …</span>
       </div>
       <div class="lowbat" id="lowbat" style="display:none" role="alert" aria-live="polite">
         <img src="${__iconBase}/ic_home_battery.webp" onerror="__lxIconFallback(this)" alt="">
@@ -1508,24 +1639,18 @@ class LixiangAppHome extends HTMLElement {
         <img src="${__iconBase}/ic_home_pulldown.png" onerror="__lxIconFallback(this)" alt="">
       </div>
       <div class="wrap">
-        <div class="row2">
+        <div class="row2" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px">
           <div class="card ac" id="c-ac" role="button" tabindex="0">
-            <!-- ★ 2026-10-21 修复（车主："空调卡片的座椅位置很不对，跟 app 的座椅完全不同"）：
-                 原来是我自绘的 SVG（一个模糊的圆柱体），塞在 right:-6/bottom:-10
-                 绝对定位、104×110 —— 既不像 App，还压住了底部快捷键文字。
-                 App 用的是官方素材 icon_seat1/2/3.webp（20×36，分别对应
-                 关闭 / 加热 / 通风 三种状态，灰色 vs 蓝色）。
-                 现改为直接引用官方位图，由 JS 按座椅状态切换 1/2/3。 -->
-            <img class="seatart" id="ac-seat" src="${__iconBase}/icon_seat1.webp"
+            <!-- ★ 2026-12-16 车主定制（⑥）：按原厂 App 截图重构 ——
+                 大号温度 + 目标温度、左下角圆形风扇键、右下角整幅座椅插画
+                 （home_ac_seat.png 由官方截图采集、去底处理）。
+                 原来的 3 个 chip（方向盘加热 / 极速制冷 / 除雪除霜）已移除：
+                 方向盘加热、极速制热 已移到上方快捷按钮，其余功能点进空调二级页即可。 -->
+            <img class="seatart" id="ac-seat" src="/lixiang_auto/lixiang-cards/home_ac_seat.png"
                  onerror="this.style.visibility='hidden'" alt="">
             <div class="temp"><span id="v-room">—</span><sup>°C</sup></div>
             <div class="target">目标温度 <span id="v-target">—</span>°C</div>
-            <div class="acrow" id="acrow">
-              <span class="chip" id="ch-seat"><img src="${__iconBase}/ic_home_seat_heating3.webp" alt="" onerror="this.style.visibility='hidden'"><b id="ch-seat-t">座椅加热</b></span>
-              <span class="chip" id="ch-fan"><img src="${__iconBase}/ic_home_fan_on.webp" onerror="__lxIconFallback(this)" alt=""><b id="ch-fan-t">吹风</b></span>
-              <span class="chip" id="ch-defrost"><img src="${__iconBase}/ic_home_ice_cool.webp" onerror="__lxIconFallback(this)" alt=""><b id="ch-defrost-t">除雪除霜</b></span>
-            </div>
-            <div class="fan" id="fan"><img src="${__iconBase}/ic_home_fan_off.webp" onerror="__lxIconFallback(this)" alt=""></div>
+            <div class="fan" id="fan"><img src="${__iconBase}/icon_car_fan.webp" onerror="__lxIconFallback(this)" alt=""></div>
           </div>
           <div class="card loc" id="c-loc" role="button" tabindex="0">
             <div class="map" id="map">
@@ -1577,11 +1702,8 @@ class LixiangAppHome extends HTMLElement {
             <div class="card sentry" id="c-sentry" role="button" tabindex="0">
               <img src="${__iconBase}/ic_home_sentry.png" alt="" onerror="this.style.visibility='hidden'">
               <div class="tx"><div class="t">哨兵模式</div><div class="s" id="v-sentry">—</div></div>
-              <!-- ★ 2026-10-28：卡片主体改为「进哨兵视频页」，但一键开关不能丢 ——
-                   卡内保留独立小开关（点击 stopPropagation，不触发导航）。 -->
-              <button type="button" class="ssw" id="sentry-sw" aria-label="切换哨兵模式">
-                <i></i>
-              </button>
+              <!-- ★ 2026-12-17 车主定制（⑩）：此处原有卡内小开关，已移除 ——
+                   开关属于「哨兵次级页面」，首级卡片只作进入入口。 -->
             </div>
           </div>
         </div>
@@ -1641,6 +1763,44 @@ class LixiangAppHome extends HTMLElement {
       this._syncEntryHeight(root);
       this.__lxDragBound = true;
     } catch (e) { /* 拖拽是增强功能，失败不影响主功能 */ }
+
+    // ★ 2026-12-16 车主定制（③）：空调卡 / 位置卡强制并排（不依赖 CSS 断点）。
+    //   背景：sections 视图里这张卡命中了 @container (max-width:300px) 的单列分支，
+    //   但它的实际渲染宽度远大于 300px（容器查询的判断值与渲染宽度不一致），
+    //   所以纯 CSS 规则不可靠。这里直接给两卡的共同父容器写**内联样式** ——
+    //   内联样式优先级高于任何选择器（包括 @container 里的规则）。
+    try {
+      const _ac = root.querySelector("#c-ac");
+      const _loc = root.querySelector("#c-loc");
+      if (_ac && _loc && _ac.parentElement === _loc.parentElement) {
+        const _row = _ac.parentElement;
+        _row.style.display = "grid";
+        _row.style.gridTemplateColumns = "repeat(2, minmax(0,1fr))";
+        _row.style.gap = "12px";
+      } else if (_ac && _loc) {
+        console.warn("[lixiang] 空调/地图不在同一容器，无法并排：",
+          _ac.parentElement && _ac.parentElement.className,
+          _loc.parentElement && _loc.parentElement.className);
+      }
+    } catch (e) { /* 布局增强，失败不影响主功能 */ }
+
+    // ★ 2026-12-16 版本徽标（右上角）：前端 = 本 JS 构建号，后端 = 集成补丁号。
+    //   后端号读 /lixiang_auto/asset-version.js（__init__.py 里的 LiXiangAssetVersionView）。
+    //   替换 JS 后只要这里的前端号变了，就证明浏览器拿到了新文件。
+    try {
+      const _vt = root.querySelector("#v-tag");
+      const _FE = "c13";
+      const _paint = (srv) => { if (_vt) _vt.textContent = "前端 " + _FE + " · 后端 " + srv; };
+      _paint("读取中…");
+      fetch("/lixiang_auto/asset-version.js?t=" + Date.now(), { cache: "no-store" })
+        .then((r) => (r.ok ? r.text() : ""))
+        .then((t) => {
+          const mv = /__LX_ASSET_V__\s*=\s*"([^"]*)"/.exec(t || "");
+          const mp = /__LX_SERVER_PATCH__\s*=\s*"([^"]*)"/.exec(t || "");
+          _paint(mv ? mv[1] + (mp ? "." + mp[1] : "") : "未取到");
+        })
+        .catch(() => _paint("未取到"));
+    } catch (e) { /* 徽标失败不影响主功能 */ }
 
     // ★ 2026-10-09（用户要求）：抬头固定。
     //   .head 用 position:sticky 粘顶；这里判断"是否已粘顶"以收紧头部。
@@ -1806,6 +1966,9 @@ class LixiangAppHome extends HTMLElement {
     // ★ 2026-10-12：车主指示移除「服务专家」与「理想AD学习平台」两个入口
 
     this._built = true;
+    this._radiusFix();
+    // HA 有时是先建元素、后插进视图（parentElement 此刻还是 null）→ 下一帧再来一次
+    setTimeout(() => this._radiusFix(), 0);
   }
 
 
@@ -1815,14 +1978,16 @@ class LixiangAppHome extends HTMLElement {
   _renderQuick(warmup) {
     const q = this.querySelector("#quick");
     if (!q) return;
-    const avail = QUICK.filter(it => this._supports(it, warmup));
+    // ★ 车主定制（⑤）：8 个快捷全部常显（不再按实体/车型隐藏；缺失的按钮会自然变 dim）
+    const avail = QUICK;
     // 已渲染过同样数量的按钮 → 无需重建（避免丢掉点击态/焦点）
     if (q.querySelector(".q") && q.dataset.shown === String(avail.length)
         && avail.every(it => q.querySelector(`.q[data-key="${it.key}"]`))) return;
     q.dataset.shown = String(avail.length);
     // ★ 2026-10-16：快捷项 ≤4（一行）时没有"更多"可展开 → 藏掉小箭头
+    // ★ 车主定制（⑤）：全部显示后不再需要「更多」箭头
     const chevEl = this.querySelector("#chev");
-    if (chevEl) chevEl.style.display = avail.length > 4 ? "" : "none";
+    if (chevEl) chevEl.style.display = "none";
     q.replaceChildren();
     if (!avail.length) {
       q.innerHTML = '<div class="qempty">该车型暂无可用快捷功能</div>';
@@ -1944,28 +2109,6 @@ class LixiangAppHome extends HTMLElement {
       this._a11y(senEl, "查看哨兵视频", act);
       senEl.addEventListener("click", act);
 
-      // 卡内一键开关：切换哨兵，不触发上面的导航（stopPropagation）
-      const swEl = this.querySelector("#sentry-sw");
-      if (swEl) {
-        const toggle = async (e) => {
-          if (e) { e.preventDefault(); e.stopPropagation(); }
-          const eid = this._eid("sentry");
-          if (!eid) { this._toast("哨兵模式未接入", "err"); return; }
-          if (!this._online()) { this._toast("车辆离线，操作不可用", "err"); return; }
-          const on = this._on(eid);
-          try {
-            await this._hass.callService("switch", on ? "turn_off" : "turn_on",
-              { entity_id: eid });
-            this._toast(on ? "哨兵模式已关闭" : "哨兵模式已开启", "ok");
-          } catch (err) {
-            this._toast("切换失败：" + ((err && err.message) || "未知"), "err");
-          }
-        };
-        swEl.addEventListener("click", toggle);
-        swEl.addEventListener("keydown", (e) => {
-          if (e.key === "Enter" || e.key === " ") toggle(e);
-        });
-      }
     }
     // ★ 2026-10-21：全部接完才算"已接线"（见函数开头说明）。
     this._navWired = true;
@@ -2137,25 +2280,59 @@ class LixiangAppHome extends HTMLElement {
     }
     const s = this._hass.states[eid];
     if (!s) { this._toast("实体不存在", "err"); return; }
+    /* ★ 2026-12-17：指令方向一律以「界面上看到的状态」为准（含乐观值），
+       不再用实体真实状态 —— 见 _shownActive() 的注释。 */
+    const shownOn = this._shownActive(key, eid);
 
-    this._busy[key] = true; el.classList.add("busy");
     const dom = eid.split(".")[0];
+    /* ★ 2026-12-17 车主定制（⑥）：「方向盘加热」按下后车辆确实开始加热，
+       但按钮一直绕圈、迟迟不显示已开启。根因：这里 await callService 到底，
+       而这类指令要等云端下发回执（方向盘加热实测 30s+，后视镜加热更久），
+       整个等待期间按钮就卡在 busy 转圈上。
+       官方 App 的做法是【乐观置态】：点下立刻变激活，后台再对账。
+       所以对"有开/关语义"的实体改为：立即置态 + 不转圈 + 每 2s 回读实体对账，
+       一致后交回真实状态；180s 仍对不上就交回真实状态并提示（不骗人）。 */
+    const STATEFUL = ["switch", "lock", "cover", "fan", "light", "input_boolean"];
+    const optimistic = key !== "find" && STATEFUL.includes(dom);
+    if (optimistic) {
+      const target = this._targetState(key, eid);
+      this._optim[key] = target;
+      this._applyQuick();
+      this._follow(key, eid, target, def);
+      this._pulse(true);      // 立即向服务端要一次真实状态
+      this._toast(`${def.name} ${target ? "已开启" : "已关闭"}`, "ok");
+    } else {
+      this._busy[key] = true; el.classList.add("busy");
+    }
+    /* 硬兜底：非乐观路径仍可能因为连接挂起导致 finally 永不执行 → 永远转圈。
+       12s 后强制解除（比任何一条指令的常规耗时都长，不会误伤）。 */
+    const _hard = optimistic ? 0 : setTimeout(() => {
+      delete this._busy[key];
+      const e2 = this.querySelector(`.q[data-key="${key}"]`);
+      if (e2) e2.classList.remove("busy");
+    }, 12000);
     try {
       if (key === "find") {
         await this._hass.callService("button","press",{entity_id:eid});
       } else if (dom === "lock") {
-        const unlocked = ["unlocked","已解锁","开锁"].some(v => String(s.state).includes(v));
+        const unlocked = (shownOn === null)
+          ? ["unlocked","已解锁","开锁"].some(v => String(s.state).includes(v))
+          : shownOn;
         await this._hass.callService("lock", unlocked ? "lock" : "unlock", { entity_id: eid });
         this._optim[key] = !unlocked;
       } else if (dom === "cover") {
         // ★ 2026-10-09 修复：cover 域【没有】open/close 服务，
         //   正确服务名是 open_cover / close_cover（此前调用必然失败）。
-        const opened = ["open","opening","on","开启","已连接"].some(v => String(s.state).includes(v));
+        const opened = (shownOn === null)
+          ? ["open","opening","on","开启","已连接"].some(v => String(s.state).includes(v))
+          : shownOn;
         await this._hass.callService("cover", opened ? "close_cover" : "open_cover", { entity_id: eid });
         this._optim[key] = !opened;
       } else if (dom === "switch") {
         // ★ 2026-10-09 修复：switch 域没有 open/close，只有 turn_on/turn_off。
-        const on = ["on","open","开启","true"].some(v => String(s.state).includes(v));
+        const on = (shownOn === null)
+          ? ["on","open","开启","true"].some(v => String(s.state).includes(v))
+          : shownOn;
         await this._hass.callService("switch", on ? "turn_off" : "turn_on", { entity_id: eid });
         this._optim[key] = !on;
       } else if (dom === "select") {
@@ -2177,15 +2354,141 @@ class LixiangAppHome extends HTMLElement {
       if (sub) sub.textContent = "✓ 已执行";
       el.classList.add("done");
       setTimeout(() => el.classList.remove("done"), 2400);
-      this._toast(`${def.name} 已执行`, "ok");
+      if (!optimistic) this._toast(`${def.name} 已执行`, "ok");
       this._applyQuick();
-      const ttl = (def && def.optimMs) || 3500;
-      setTimeout(() => { delete this._optim[key]; this._applyQuick(); }, ttl);
+      // 乐观路径的 _optim 由 _follow() 对账后清除，这里不能再压一个 3.5s 定时器，
+      // 否则会在状态回读之前把按钮打回未激活（闪一下）。
+      if (!optimistic) {
+        const ttl = (def && def.optimMs) || 3500;
+        setTimeout(() => { delete this._optim[key]; this._applyQuick(); }, ttl);
+      }
     } catch (err) {
+      // 乐观置态失败 → 立刻回滚，否则按钮会一直"假装已开启"
+      if (optimistic) {
+        delete this._optim[key];
+        if (this._followers && this._followers[key]) {
+          clearInterval(this._followers[key]); delete this._followers[key];
+        }
+        this._applyQuick();
+      }
       this._toast(`${def.name} 失败：${(err && err.message) || "未知"}`, "err");
     } finally {
+      if (_hard) clearTimeout(_hard);
       delete this._busy[key]; el.classList.remove("busy");
     }
+  }
+
+  /**
+   * ★ 2026-12-17：某个快捷按钮当前是否"激活"（唯一判据）。
+   *   lock 域必须特判 —— 它的状态是 locked/unlocked，而 _on() 把两者都当"开"
+   *   （locked 在关键词表里），直接用 _on 会导致对账永远对不上。
+   */
+  _activeOf(key, eid) {
+    const st = this._st(eid);
+    if (!st) return null;
+    const v = String(st.state == null ? "" : st.state);
+    if (key === "lock") return ["unlocked", "已解锁", "开锁"].some(x => v.includes(x));
+    return this._on(eid);
+  }
+
+  /**
+   * ★ 2026-12-17：用户【此刻在界面上看到】的激活状态 —— 优先取乐观值。
+   *   连点两次方向算错的根因就在这里：第二次点击时实体真实状态还没回读
+   *   （还是 off），而界面已经显示"已开启"。若指令方向按真实状态取反，
+   *   第二次又会发一次 turn_on，用户看到"关不掉 / 点了没反应"。
+   */
+  _shownActive(key, eid) {
+    if (this._optim && (key in this._optim)) return this._optim[key];
+    return this._activeOf(key, eid);
+  }
+
+  /** 点一下后期望变成的状态（true=激活；按"看到的"取反） */
+  _targetState(key, eid) {
+    const cur = this._shownActive(key, eid);
+    return cur === null ? true : !cur;
+  }
+
+  /**
+   * ★ 2026-12-17：乐观置态后的"对账器"。
+   *   每 2s 回读一次实体；与目标一致 → 删除 _optim（交回真实状态）+ 提示已开启/已关闭。
+   *   180s 仍不一致 → 同样交回真实状态，并提示未回读（宁可不显示，也不长期骗人）。
+   */
+  _follow(key, eid, target, def) {
+    this._followers = this._followers || {};
+    if (this._followers[key]) clearInterval(this._followers[key]);
+    /* ★ 2026-12-17 车主定制（⑨）：关闭后图标过一会自己跳回"加热中"。
+       根因是**后端状态回弹**：指令下发后实体先报 off（命中目标），十几秒后
+       集成轮询到车辆的陈旧状态又写回 on，于是 _applyQuick() 按真实状态把图标
+       画回"加热中"，而车机其实没加热。
+       做法：命中目标后不立刻撒手，继续"守" HOLD 毫秒 —— 这段时间内实体的任何
+       回弹都不改变界面（只认用户最后一次操作）；HOLD 到期才交回真实状态，
+       若那时仍不一致，提示一次"状态未同步"，避免用户以为按钮坏了。 */
+    const HOLD = this._fHold || 120000;      // 命中后再守 2 分钟
+    const GIVEUP = this._fGive || 180000;    // 一直没回读到目标的上限
+    const t0 = Date.now();
+    let hitAt = 0;
+    const stop = () => {
+      if (this._followers[key]) clearInterval(this._followers[key]);
+      delete this._followers[key];
+      delete this._optim[key];
+      this._applyQuick();
+    };
+    this._followers[key] = setInterval(() => {
+      /* ★ 2026-12-17 车主定制（⑬）：对账期间主动拉真值。
+         否则 2s 一次只是重读同一份旧帧，守期结束永远对不上。 */
+      this._pulse();
+      const now = Date.now();
+      const active = this._activeOf(key, eid);
+      /* ★ 守期结算必须放在最前面：一旦命中过目标，守期满就交回真实状态。
+         不能写进 active===target 分支 —— 回弹后 active 已经不等于 target，
+         那条分支再也进不去，optim 会永久挂着（实测踩过）。 */
+      if (hitAt && now - hitAt > HOLD) {
+        const stillOk = (active === target);
+        stop();
+        if (!stillOk) this._toast(`${def ? def.name : key} 状态未同步，请稍后刷新`, "err");
+        return;
+      }
+      if (active === target) {
+        if (!hitAt) {
+          hitAt = now;
+          this._toast(`${def ? def.name : key} ${target ? "已开启" : "已关闭"}`, "ok");
+        }
+        return;
+      }
+      if (hitAt) return;                 // 命中后回弹 → 界面保持用户看到的态，等守期满
+      if (now - t0 > GIVEUP) {
+        stop();
+        this._toast(`${def ? def.name : key} 未回读到状态，请稍后在卡片上确认`, "err");
+      }
+    }, 2000);
+  }
+
+  /**
+   * ★ 2026-12-17 车主定制（⑥）：四角圆角的三道保险。
+   *   ① 组件内部 .card/.entry 直接写【内联】圆角 —— 内联声明压得过任何外部
+   *      `.card { border-radius: … }`（HA sections 视图/主题会覆盖类选择器）；
+   *   ② 外层卡片容器（hui-card / ha-card / .card）：把 --ha-card-border-radius
+   *      改成 22px —— CSS 变量能穿透 HA 的 shadow DOM，这是主题把圆角设成 0 时
+   *      唯一能真正改到的入口；
+   *   ③ 找不到容器就静默跳过，绝不影响功能。
+   */
+  _radiusFix() {
+    const R = "22px";
+    try {
+      this.querySelectorAll(".card,.entry").forEach(el => { el.style.borderRadius = R; });
+      let p = this.parentElement, n = 0;
+      while (p && n < 8) {
+        const tag = (p.tagName || "").toUpperCase();
+        const isCardBox = tag === "HUI-CARD" || tag === "HA-CARD"
+          || (p.classList && (p.classList.contains("card") || p.classList.contains("hui-card")));
+        if (isCardBox) {
+          p.style.setProperty("--ha-card-border-radius", R);
+          p.style.borderRadius = R;
+          break;
+        }
+        p = p.parentElement; n++;
+      }
+    } catch (e) { /* 样式修正失败不影响功能 */ }
   }
 
   _applyQuick() {
@@ -2336,7 +2639,7 @@ class LixiangAppHome extends HTMLElement {
     if (fan) {
       fan.className = "fan" + (acOn ? " on" : "");
       const fi = fan.querySelector("img");
-      const want = this._img(acOn ? "ic_home_fan_on.webp" : "ic_home_fan_off.webp");
+      const want = this._img(acOn ? "icon_car_fan_press.png" : "icon_car_fan.webp");
       if (fi && fi.getAttribute("src") !== want) { delete fi.dataset.lxFb; fi.src = want; }
     }
     // 功能状态 chip（有实体且开启时点亮；无实体则隐藏）
@@ -2376,7 +2679,8 @@ class LixiangAppHome extends HTMLElement {
           if (_v && _v !== "0" && _v !== "off" && _v !== "unknown"
               && _v !== "unavailable" && _v !== "未激活") { _active = true; break; }
         }
-        _seatImg.src = `${__iconBase}/icon_seat${_active ? 2 : 1}.webp`;
+        /* ★ 车主定制（⑥）：座椅插画固定用官方截图采集的整幅座椅，不再替换成小图标 */
+        _seatImg.classList.toggle("heat", _active);
       }
     } catch (e) { /* 座椅图失败不影响其它 */ }
 
@@ -2445,11 +2749,6 @@ class LixiangAppHome extends HTMLElement {
 
     const sen = this._eid("sentry") ? this._on(this._eid("sentry")) : false;
     const senEl = q("#c-sentry"); if (senEl) senEl.className = "card sentry" + (sen ? " on" : "");
-    const swEl = q("#sentry-sw");
-    if (swEl) {
-      swEl.classList.toggle("on", !!sen);
-      swEl.setAttribute("aria-pressed", sen ? "true" : "false");
-    }
     q("#v-sentry").textContent = this._eid("sentry") ? (sen ? "已激活" : "未激活") : "未接入";
 
     // ★ 插电标识（对齐 App：插枪时才有充电桩/插枪提示）。

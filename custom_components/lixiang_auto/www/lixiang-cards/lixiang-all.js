@@ -2444,7 +2444,7 @@ class LixiangAppHome extends HTMLElement {
     //   替换 JS 后只要这里的前端号变了，就证明浏览器拿到了新文件。
     try {
       const _vt = root.querySelector("#v-tag");
-      const _FE = "c19";
+      const _FE = "c20";
       /* ★ 2026-12-17（用户要求）：徽标可点击 → 直接打开本集成的实体列表 */
       /* ★ 2026-12-17（车主）：点徽标进「设备」详情页，不是实体列表。
          device_id 动态取（换车/重装都不会失效），取不到时用车主给的那个兜底。 */
@@ -8523,6 +8523,71 @@ const STYLE = `
   .fbtn img { width:17px; height:17px; }
   .fbtn.busy { opacity:.55; }
 
+  /* ══ v1.8.0：图层 / 行驶轨迹 / 模拟动画 ══ */
+  .topctl { position:absolute; right:14px; top:14px; display:flex; gap:8px; z-index:6; }
+  .tbtn { display:inline-flex; align-items:center; gap:5px; height:34px; padding:0 14px;
+          border-radius:17px; background:rgba(255,255,255,.97); font-size:13px;
+          color:#222; box-shadow:0 2px 8px rgba(0,0,0,.14); cursor:pointer;
+          white-space:nowrap; transition:transform .12s; }
+  .tbtn:active { transform:scale(.94); }
+  .tbtn.on { background:#1B1F27; color:#fff; }
+  .fbtn.on { background:#1B1F27; color:#fff; }
+  .fbtn.on img { filter:brightness(0) invert(1); }
+  #trackcv { position:absolute; inset:0; width:100%; height:100%;
+             pointer-events:none; z-index:3; display:none; }
+  #trackcv.on { display:block; }
+  #simcar { position:absolute; width:26px; height:26px; margin:-13px 0 0 -13px;
+            z-index:7; display:none; pointer-events:none;
+            filter:drop-shadow(0 2px 5px rgba(0,0,0,.5)); }
+  #simcar.on { display:block; }
+  /* 轨迹顶栏：时段 + 关闭 */
+  .trk-hd { position:absolute; left:12px; right:12px; top:12px; z-index:8;
+            display:none; align-items:center; gap:8px; }
+  .trk-hd.on { display:flex; }
+  .trk-hd .sp { display:inline-flex; gap:3px; padding:4px; border-radius:20px;
+                background:rgba(255,255,255,.97); box-shadow:0 2px 8px rgba(0,0,0,.14); }
+  .trk-hd .sp i { font-style:normal; font-size:12.5px; padding:5px 11px;
+                  border-radius:16px; color:#444; cursor:pointer; white-space:nowrap; }
+  .trk-hd .sp i.on { background:#1B1F27; color:#fff; }
+  .trk-hd .x { margin-left:auto; width:32px; height:32px; border-radius:50%;
+               background:rgba(255,255,255,.97); display:flex; align-items:center;
+               justify-content:center; font-size:18px; color:#333; cursor:pointer;
+               box-shadow:0 2px 8px rgba(0,0,0,.14); }
+  /* 轨迹底栏：统计 + 模拟 */
+  .trk-ft { position:absolute; left:12px; right:12px; bottom:12px; z-index:8;
+            display:none; flex-direction:column; gap:7px; }
+  .trk-ft.on { display:flex; }
+  .trk-ft .card { background:rgba(255,255,255,.97); border-radius:14px;
+                  box-shadow:0 2px 10px rgba(0,0,0,.16); padding:9px 13px; }
+  .trk-ft .stat { display:flex; gap:13px; font-size:12px; color:#666; flex-wrap:wrap;
+                  align-items:baseline; }
+  .trk-ft .stat b { font-family:"LxNum",sans-serif; font-size:15px; color:#111;
+                    font-weight:600; margin-right:2px; }
+  .trk-ft .stat .m { color:#00B3A4; }
+  .trk-ft .ops { display:flex; align-items:center; gap:8px; }
+  .trk-ft .pb { flex:1; height:34px; border-radius:10px; background:#1B1F27; color:#fff;
+                font-size:13px; display:flex; align-items:center; justify-content:center;
+                gap:6px; cursor:pointer; user-select:none; }
+  .trk-ft .pb.off { background:#E6E6EA; color:#9A9A9A; }
+  .trk-ft .pb2 { width:36px; height:34px; border-radius:10px; background:#F0F0F2;
+                 display:flex; align-items:center; justify-content:center; cursor:pointer; }
+  .trk-ft .pb2:active { transform:scale(.93); }
+  .trk-ft .pb2 svg { width:16px; height:16px; }
+  .trk-ft .spd { display:flex; gap:3px; padding:3px; border-radius:9px; background:#F0F0F2; }
+  .trk-ft .spd i { font-style:normal; font-size:12px; padding:4px 8px;
+                   border-radius:7px; color:#555; cursor:pointer; }
+  .trk-ft .spd i.on { background:#1B1F27; color:#fff; }
+  /* 无卫星图提示 */
+  .notip { position:absolute; left:50%; bottom:80px; transform:translateX(-50%) translateY(6px);
+           background:rgba(20,22,28,.86); color:#fff; font-size:12px; padding:7px 14px;
+           border-radius:16px; opacity:0; pointer-events:none; transition:.18s; z-index:9; }
+  .notip.on { opacity:1; transform:translateX(-50%) translateY(0); }
+  /* v1.8.0：轨迹模式下隐藏与本页无关的浮层 */
+  .mapwrap.trkmode .floats .fbtn:not(#btn-layer) { display:none; }
+  .mapwrap.trkmode .mapctl { display:none; }
+  .mapwrap.trkmode .puck { display:none !important; }
+  .mapwrap.trkmode .tbtn#btn-track { display:none; }
+
   /* ── 地址卡 ── */
   .addr { padding:16px 20px 14px; display:flex; align-items:flex-start; gap:12px; }
   .addr .tx { flex:1; min-width:0; }
@@ -8606,7 +8671,10 @@ class LixiangLocationPage extends HTMLElement {
   setConfig(c) { this._config = c || {}; this._busy = {}; this._built = false; }
   set hass(h) { this._hass = h; if (!this._built) this._build(); this._update(); }
   getCardSize() { return 18; }
-  disconnectedCallback() { if (this._tt) clearTimeout(this._tt); }
+  disconnectedCallback() {
+    if (this._tt) clearTimeout(this._tt);
+    this._stopSim();
+  }
 
   _autoBind() {
     if (this._bindCache) return this._bindCache;
@@ -8657,11 +8725,42 @@ class LixiangLocationPage extends HTMLElement {
         <div class="back" id="back" role="button" tabindex="0" aria-label="返回">
           <img src="${__iconBase}/ic_home_return_left.webp" onerror="__lxIconFallback(this)" alt=""></div>
         <div class="floats">
+          <div class="fbtn" id="btn-layer" role="button" tabindex="0" aria-label="切换图层">图层</div>
           <div class="fbtn" id="btn-flash" role="button" tabindex="0" aria-label="闪灯">
             <img src="${__iconBase}/ic_home_lightning.png" alt="" onerror="this.style.visibility='hidden'">闪灯</div>
           <div class="fbtn" id="btn-horn" role="button" tabindex="0" aria-label="鸣笛">
             <img src="${__iconBase}/ic_home_dialogue.png" alt="" onerror="this.style.visibility='hidden'">鸣笛</div>
         </div>
+
+        <!-- ══ v1.8.0：行驶轨迹 ══ -->
+        <div class="topctl">
+          <div class="tbtn" id="btn-track" role="button" tabindex="0"
+               aria-label="行驶轨迹">行驶轨迹</div>
+        </div>
+        <canvas id="trackcv"></canvas>
+        <img id="simcar" src="${__iconBase}/icon_car_loc.webp"
+             onerror="__lxIconFallback(this)" alt="">
+        <div class="trk-hd" id="trk-hd">
+          <span class="sp" id="trk-sp">
+            <i data-r="today" class="on">今天</i><i data-r="24h">24 小时</i><i data-r="7d">7 天</i>
+          </span>
+          <div class="x" id="trk-x" role="button" tabindex="0" aria-label="关闭轨迹">×</div>
+        </div>
+        <div class="trk-ft" id="trk-ft">
+          <div class="card"><div class="stat" id="trk-stat">—</div></div>
+          <div class="card"><div class="ops">
+            <div class="pb" id="trk-sim" role="button" tabindex="0"
+                 aria-label="模拟行驶">▶ 模拟行驶</div>
+            <div class="pb2" id="trk-rst" role="button" tabindex="0" aria-label="回到起点">
+              <svg viewBox="0 0 24 24" fill="none" stroke="#333" stroke-width="2"
+                   stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 12a9 9 0 1 0 3.2-6.9"/><path d="M3 4v5h5"/></svg></div>
+            <div class="spd" id="trk-spd">
+              <i data-s="1" class="on">1×</i><i data-s="2">2×</i><i data-s="4">4×</i>
+            </div>
+          </div></div>
+        </div>
+        <div class="notip" id="notip">此区域无卫星图</div>
       </div>
 
       <div class="addr">
@@ -8977,6 +9076,8 @@ class LixiangLocationPage extends HTMLElement {
     const wrap = this.querySelector("#mapwrap");
     const puck = this.querySelector("#puck");
     if (!box || !wrap || la == null || lo == null) return;
+    // ★ v1.8.0：轨迹模式下地图中心由轨迹决定，不再跟随车辆重设
+    if (this._trackOn) { this._wireMapCtl(); return; }
     // WGS84 → GCJ-02
     const [glat, glon] = this._wgs2gcj(Number(la), Number(lo));
     this._map = this._map || { z: 16 };
@@ -9018,10 +9119,8 @@ class LixiangLocationPage extends HTMLElement {
       if (el && !el.dataset.w) { el.dataset.w = "1"; el.onclick = fn;
         this._a11y?.(el, label, fn); el.setAttribute("tabindex","0"); }
     };
-    wire("#cz-in", () => this._zoomMap(1), "放大");
-    wire("#cz-out", () => this._zoomMap(-1), "缩小");
-    wire("#cz-me", () => { this._map.px = 0; this._map.py = 0; this._drawMap(); }, "回到车辆");
-    puck.style.display = "";
+    this._wireMapCtl();
+    puck.style.display = this._trackOn ? "none" : "";
   }
 
   _zoomMap(delta) {
@@ -9065,6 +9164,7 @@ class LixiangLocationPage extends HTMLElement {
       im.style.left = Math.round(cpx - offX + (tx - cxInt) * 256) + "px";
       im.style.top = Math.round(cpy - offY + (ty - cyInt) * 256) + "px";
     });
+    this._drawTrack();
   }
 
   _drawMap() {
@@ -9096,9 +9196,7 @@ class LixiangLocationPage extends HTMLElement {
         // 该瓦片左上角在容器中的位置
         const left = cpx - offX + (tx - cxInt) * 256;
         const top = cpy - offY + (ty - cyInt) * 256;
-        const s = (tx + ty) % 4 + 1;   // 高德 1..4 轮询
-        const url = `https://webrd0${s}.is.autonavi.com/appmaptile`
-                  + `?lang=zh_cn&size=1&scale=1&style=8&x=${tx}&y=${ty}&z=${z}`;
+        const url = this._tileUrl(tx, ty, z);
         frag.push(`<img data-k="${tx}_${ty}" src="${url}"`
                 + ` style="left:${Math.round(left)}px;top:${Math.round(top)}px">`);
       }
@@ -9123,6 +9221,370 @@ class LixiangLocationPage extends HTMLElement {
     // 车辆标记固定在中心
     const puck = this.querySelector("#puck");
     if (puck) { puck.style.left = (W/2 + px) + "px"; puck.style.top = (H/2 + py) + "px"; }
+    this._drawTrack();
+    clearTimeout(this._notipT);
+    this._notipT = setTimeout(() => this._checkTiles(), 1400);
+  }
+
+  // ══ v1.8.0：图层 / 行驶轨迹 / 模拟 ═══════════════════════════════
+  _wireMapCtl() {
+    const wire = (sel, fn, label) => {
+      const el = this.querySelector(sel);
+      if (el && !el.dataset.w) {
+        el.dataset.w = "1"; el.onclick = fn;
+        el.setAttribute("role", "button"); el.setAttribute("tabindex", "0");
+        if (label) el.setAttribute("aria-label", label);
+        this._a11y && this._a11y(el, label, fn);
+      }
+    };
+    wire("#cz-in", () => this._zoomMap(1), "放大");
+    wire("#cz-out", () => this._zoomMap(-1), "缩小");
+    wire("#cz-me", () => { this._map.px = 0; this._map.py = 0; this._drawMap(); }, "回到车辆");
+    wire("#btn-layer", () => this._setLayer(), "切换图层");
+    wire("#btn-track", () => this._openTrack(), "行驶轨迹");
+    wire("#trk-x", () => this._closeTrack(), "关闭轨迹");
+    wire("#trk-sim", () => this._toggleSim(), "模拟行驶");
+    wire("#trk-rst", () => this._resetSim(), "回到起点");
+    const sp = this.querySelector("#trk-sp");
+    if (sp && !sp.dataset.w) {
+      sp.dataset.w = "1";
+      sp.querySelectorAll("i").forEach((it) => {
+        it.onclick = () => {
+          sp.querySelectorAll("i").forEach((x) => x.classList.remove("on"));
+          it.classList.add("on");
+          this._loadTrack(it.dataset.r);
+        };
+      });
+    }
+    const sd = this.querySelector("#trk-spd");
+    if (sd && !sd.dataset.w) {
+      sd.dataset.w = "1";
+      sd.querySelectorAll("i").forEach((it) => {
+        it.onclick = () => {
+          sd.querySelectorAll("i").forEach((x) => x.classList.remove("on"));
+          it.classList.add("on");
+          this._simSpeed = Number(it.dataset.s) || 1;
+        };
+      });
+    }
+  }
+
+  /** 瓦片地址：标准图 style=8 / 卫星图 style=6（都是高德，免 key）。 */
+  _tileUrl(tx, ty, z) {
+    const s = (tx + ty) % 4 + 1;
+    if ((this._map && this._map.layer) === "sat") {
+      return `https://webst0${s}.is.autonavi.com/appmaptile`
+           + `?style=6&x=${tx}&y=${ty}&z=${z}`;
+    }
+    return `https://webrd0${s}.is.autonavi.com/appmaptile`
+         + `?lang=zh_cn&size=1&scale=1&style=8&x=${tx}&y=${ty}&z=${z}`;
+  }
+
+  /** 图层切换：标准 ↔ 卫星。 */
+  _setLayer() {
+    if (!this._map) this._map = { z: 16 };
+    this._map.layer = this._map.layer === "sat" ? "std" : "sat";
+    const btn = this.querySelector("#btn-layer");
+    if (btn) btn.classList.toggle("on", this._map.layer === "sat");
+    try { localStorage.setItem("lx_map_layer", this._map.layer); } catch (e) { /* 忽略 */ }
+    const box = this.querySelector("#tiles");
+    if (box) box.innerHTML = "";          // 换源必须重建瓦片
+    this._stopSim();
+    this._drawMap();
+    this._toast(this._map.layer === "sat" ? "卫星图" : "标准图", "ok");
+  }
+
+  /** 卫星图大面积为空时给出提示（高德卫星在城市边缘会缺块）。 */
+  _checkTiles() {
+    if (!this._map || this._map.layer !== "sat") { this._notipOn(false); return; }
+    const ims = [...this.querySelectorAll("#tiles img")];
+    if (!ims.length) return;
+    const bad = ims.filter((im) => im.complete && !im.naturalWidth).length;
+    this._notipOn(bad > 0 && bad / ims.length >= 0.6);
+  }
+
+  _notipOn(on) {
+    const el = this.querySelector("#notip");
+    if (el) el.classList.toggle("on", !!on);
+  }
+
+  /** 经纬度 → 容器像素（与瓦片定位同源算式，坐标已转 GCJ-02）。 */
+  _llToPx(lat, lon, W, H) {
+    const z = this._map.z;
+    const [cxE, cyE] = this._lonlatToTile(this._map.lat, this._map.lon, z);
+    const cxI = Math.floor(cxE), cyI = Math.floor(cyE);
+    const offX = (cxE - cxI) * 256, offY = (cyE - cyI) * 256;
+    const px = this._map.px || 0, py = this._map.py || 0;
+    const [ex, ey] = this._lonlatToTile(lat, lon, z);
+    return [W / 2 + px - offX + (ex - cxI) * 256,
+            H / 2 + py - offY + (ey - cyI) * 256];
+  }
+
+  /** 画轨迹（canvas 覆盖在地图上层，拖拽/缩放时重算）。 */
+  _drawTrack() {
+    const cv = this.querySelector("#trackcv");
+    if (!cv) return;
+    const wrap = this.querySelector("#mapwrap");
+    if (!wrap || !this._map) return;
+    const W = wrap.clientWidth || 400, H = wrap.clientHeight || 340;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
+      cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    }
+    const g = cv.getContext("2d");
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+    const pts = this._trackPts || [];
+    if (!this._trackOn || pts.length < 1) return;
+
+    const px = pts.map(([la, lo]) => this._llToPx(la, lo, W, H));
+    // 线（先白后青，浅底也看得清）
+    g.lineJoin = "round"; g.lineCap = "round";
+    for (const [w, c] of [[6, "rgba(255,255,255,.92)"], [3.4, "#00B3A4"]]) {
+      g.beginPath(); g.lineWidth = w; g.strokeStyle = c;
+      px.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y)));
+      if (px.length === 1) { g.arc(px[0][0], px[0][1], w / 2, 0, 7); g.fillStyle = c; g.fill(); }
+      else g.stroke();
+    }
+    // 停留点菱形 + 序号
+    (this._trackStops || []).forEach((spd, i) => {
+      const [x, y] = px[spd.i];
+      if (x < -40 || y < -40 || x > W + 40 || y > H + 40) return;
+      g.beginPath();
+      g.moveTo(x, y - 9); g.lineTo(x + 9, y); g.lineTo(x, y + 9); g.lineTo(x - 9, y);
+      g.closePath();
+      g.fillStyle = "#FFFFFF"; g.fill();
+      g.lineWidth = 2.2; g.strokeStyle = "#FF9500"; g.stroke();
+      g.fillStyle = "#FF9500"; g.font = "600 10px/1 LxNum,sans-serif";
+      g.textAlign = "center"; g.textBaseline = "middle";
+      g.fillText(String(i + 1), x, y + 0.5);
+    });
+    // 起 / 终点
+    const dot = (p, c) => {
+      g.beginPath(); g.arc(p[0], p[1], 6, 0, 7);
+      g.fillStyle = c; g.fill(); g.lineWidth = 2.5; g.strokeStyle = "#fff"; g.stroke();
+    };
+    dot(px[0], "#34C759");
+    dot(px[px.length - 1], "#FF9500");
+    this._trackPx = px;
+  }
+
+  /** 停留点：相邻点间隔 > 3 分钟且位移 < 60m 视为停车。 */
+  _stopsOf(pts) {
+    const out = [];
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
+      const d = this._haversine(a[0], a[1], b[0], b[1]);
+      const gap = (b[2] - a[2]) / 60000;
+      // ★ 判据用【时间间隔 + 位移上限】，不用"前后都静止"：
+      //   车端停车时基本不再推坐标（或同一位置多次上报被合并成 1 个点），
+      //   "前后点都 < 40m" 会让真实停留整批漏判（实测 0 个停留点）。
+      if (gap < 5 || d > 300) continue;
+      const last = out[out.length - 1];
+      if (last && i - last.i <= 2 &&
+          this._haversine(pts[last.i][0], pts[last.i][1], b[0], b[1]) < 300) {
+        last.t1 = b[2]; last.i = i;          // 同一处停车：合并，位置取最新点
+      } else {
+        out.push({ i, t0: a[2], t1: b[2] });
+      }
+    }
+    return out.slice(0, 8);
+  }
+
+  _fmtT(ms) {
+    const d = new Date(ms);
+    return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  }
+
+  async _openTrack() {
+    const wrap = this.querySelector("#mapwrap");
+    if (!wrap) return;
+    this._trackOn = true;
+    wrap.classList.add("trkmode");
+    const cv = this.querySelector("#trackcv"); if (cv) cv.classList.add("on");
+    const hd = this.querySelector("#trk-hd"); if (hd) hd.classList.add("on");
+    const ft = this.querySelector("#trk-ft"); if (ft) ft.classList.add("on");
+    if (this._map) this._map.layer = (() => {
+      try { return localStorage.getItem("lx_map_layer") || "std"; } catch (e) { return "std"; }
+    })();
+    this._wireMapCtl();
+    const cur = this.querySelector("#trk-sp i.on");
+    await this._loadTrack((cur && cur.dataset.r) || "today");
+  }
+
+  _closeTrack() {
+    this._trackOn = false;
+    this._stopSim();
+    this._trackPts = null; this._trackStops = null;
+    const wrap = this.querySelector("#mapwrap");
+    if (wrap) wrap.classList.remove("trkmode");
+    for (const sel of ["#trackcv", "#trk-hd", "#trk-ft"]) {
+      const el = this.querySelector(sel); if (el) el.classList.remove("on");
+    }
+    const sc = this.querySelector("#simcar"); if (sc) sc.classList.remove("on");
+    // 回到车辆
+    const dt = this._st(this._eid("tracker"));
+    const la = dt && dt.attributes.latitude, lo = dt && dt.attributes.longitude;
+    if (la != null && lo != null) {
+      const [glat, glon] = this._wgs2gcj(Number(la), Number(lo));
+      this._map.lat = glat; this._map.lon = glon;
+      this._map.px = 0; this._map.py = 0;
+      this._map.z = 16;
+    }
+    const puck = this.querySelector("#puck"); if (puck) puck.style.display = "";
+    const box = this.querySelector("#tiles"); if (box) box.innerHTML = "";
+    this._drawMap();
+    this._notipOn(false);
+  }
+
+  async _loadTrack(range) {
+    const stat = this.querySelector("#trk-stat");
+    if (stat) stat.textContent = "轨迹加载中…";
+    const eid = this._eid("tracker");
+    if (!eid) { if (stat) stat.textContent = "未找到定位实体"; return; }
+    const now = Date.now();
+    let start;
+    if (range === "today") { const d = new Date(); d.setHours(0, 0, 0, 0); start = d.getTime(); }
+    else if (range === "7d") start = now - 7 * 864e5;
+    else start = now - 864e5;
+    const iso = (ms) => new Date(ms).toISOString();
+    let arr = [];
+    try {
+      const res = await this._hass.callApi(
+        "GET", `history/period/${iso(start)}?filter_entity_id=${eid}&end_time=${iso(now)}`);
+      arr = (Array.isArray(res) ? res[0] : null) || [];
+    } catch (e) {
+      if (stat) stat.textContent = "历史读取失败：" + ((e && e.message) || "未知");
+      return;
+    }
+    const pts = [];
+    for (const it of arr) {
+      const a = it.attributes || {};
+      const la = Number(a.latitude), lo = Number(a.longitude);
+      const t = Date.parse(it.last_changed || it.last_updated || "");
+      if (!Number.isFinite(la) || !Number.isFinite(lo) || !Number.isFinite(t)) continue;
+      const [glat, glon] = this._wgs2gcj(la, lo);
+      const last = pts[pts.length - 1];
+      if (last && Math.abs(last[0] - glat) < 1e-7 && Math.abs(last[1] - glon) < 1e-7) {
+        last[2] = t; last[3] = t;   // 同点只更新时间（用于停留判定）
+        continue;
+      }
+      pts.push([glat, glon, t, t]);
+    }
+    this._trackPts = pts;
+    this._trackStops = pts.length > 2 ? this._stopsOf(pts) : [];
+    if (!pts.length) {
+      if (stat) stat.textContent = range === "today" ? "今天还没有轨迹" : "该时段没有轨迹";
+      this._drawTrack();
+      return;
+    }
+    // 统计
+    let m = 0;
+    for (let i = 1; i < pts.length; i++) {
+      m += this._haversine(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1]);
+    }
+    const t0 = pts[0][2], t1 = pts[pts.length - 1][2];
+    if (stat) {
+      stat.innerHTML =
+        `<span><b class="m">${(m / 1000).toFixed(1)}</b>km</span>` +
+        `<span><b>${pts.length}</b>个点</span>` +
+        `<span><b>${this._fmtT(t0)}–${this._fmtT(t1)}</b></span>` +
+        (this._trackStops.length ? `<span><b>${this._trackStops.length}</b>次停留</span>` : "");
+    }
+    // 视图套住整条轨迹
+    let mnLa = 90, mxLa = -90, mnLo = 180, mxLo = -180;
+    for (const [la, lo] of pts) {
+      mnLa = Math.min(mnLa, la); mxLa = Math.max(mxLa, la);
+      mnLo = Math.min(mnLo, lo); mxLo = Math.max(mxLo, lo);
+    }
+    const wrap = this.querySelector("#mapwrap");
+    const W = (wrap && wrap.clientWidth) || 400, H = (wrap && wrap.clientHeight) || 340;
+    const lat = (mnLa + mxLa) / 2, lon = (mnLo + mxLo) / 2;
+    let z = 17;
+    for (; z > 4; z--) {
+      const [x1, y1] = this._lonlatToTile(mxLa, mnLo, z);
+      const [x2, y2] = this._lonlatToTile(mnLa, mxLo, z);
+      if (Math.abs(x2 - x1) * 256 < W * 0.82 && Math.abs(y2 - y1) * 256 < H * 0.62) break;
+    }
+    this._map.lat = lat; this._map.lon = lon;
+    this._map.z = z; this._map.px = 0; this._map.py = 0;
+    const box = this.querySelector("#tiles"); if (box) box.innerHTML = "";
+    const puck = this.querySelector("#puck"); if (puck) puck.style.display = "none";
+    const lb = this.querySelector("#btn-layer");
+    if (lb) lb.classList.toggle("on", this._map.layer === "sat");
+    this._drawMap();
+  }
+
+  // ── 模拟行驶 ──
+  _toggleSim() {
+    if (this._simRaf) { this._stopSim(); return; }
+    const pts = this._trackPts || [];
+    if (pts.length < 2) { this._toast("轨迹点太少，无法模拟", "err"); return; }
+    const car = this.querySelector("#simcar");
+    if (car) car.classList.add("on");
+    const btn = this.querySelector("#trk-sim");
+    if (btn) { btn.textContent = "⏸ 暂停"; btn.classList.remove("off"); }
+    this._simSpeed = this._simSpeed || 1;
+    this._simT = Math.max(this._simT || 0, pts[0][2]);
+    const t0 = pts[0][2], t1 = pts[pts.length - 1][2];
+    const DUR = Math.max(6000, Math.min(40000, (t1 - t0) / 60));  // 真实时长压缩
+    let last = performance.now();
+    const step = (nowMs) => {
+      const dt = (nowMs - last) * this._simSpeed; last = nowMs;
+      this._simT += dt * ((t1 - t0) / DUR);
+      if (this._simT >= t1) { this._simT = t1; this._placeSim(); this._stopSim(true); return; }
+      this._placeSim();
+      this._simRaf = requestAnimationFrame(step);
+    };
+    this._simRaf = requestAnimationFrame(step);
+  }
+
+  _placeSim() {
+    const pts = this._trackPts || [];
+    const car = this.querySelector("#simcar");
+    const wrap = this.querySelector("#mapwrap");
+    if (!pts.length || !car || !wrap) return;
+    const t = this._simT || pts[0][2];
+    let i = 0;
+    while (i < pts.length - 1 && pts[i + 1][2] <= t) i++;
+    const a = pts[i], b = pts[Math.min(i + 1, pts.length - 1)];
+    const k = b[2] > a[2] ? Math.min(1, Math.max(0, (t - a[2]) / (b[2] - a[2]))) : 0;
+    const la = a[0] + (b[0] - a[0]) * k, lo = a[1] + (b[1] - a[1]) * k;
+    const W = wrap.clientWidth || 400, H = wrap.clientHeight || 340;
+    const [x, y] = this._llToPx(la, lo, W, H);
+    car.style.left = x + "px"; car.style.top = y + "px";
+  }
+
+  _stopSim(done) {
+    if (this._simRaf) cancelAnimationFrame(this._simRaf);
+    this._simRaf = 0;
+    const btn = this.querySelector("#trk-sim");
+    if (btn) {
+      btn.textContent = done ? "↻ 重新模拟" : "▶ 模拟行驶";
+      btn.classList.toggle("off", !!done);
+      if (!done) { /* 暂停：保留车模位置 */ }
+    }
+    if (!done) {
+      const car = this.querySelector("#simcar");
+      // 暂停时保留车模；关闭轨迹时由 _closeTrack 隐藏
+    }
+  }
+
+  _resetSim() {
+    this._stopSim();
+    const pts = this._trackPts || [];
+    const car = this.querySelector("#simcar");
+    if (car) car.classList.remove("on");
+    this._simT = pts.length ? pts[0][2] : 0;
+    const btn = this.querySelector("#trk-sim");
+    if (btn) { btn.textContent = "▶ 模拟行驶"; btn.classList.remove("off"); }
+    // 视图回到轨迹起点
+    if (pts.length && this._map) {
+      this._map.lat = pts[0][0]; this._map.lon = pts[0][1];
+      this._map.px = 0; this._map.py = 0;
+      const box = this.querySelector("#tiles"); if (box) box.innerHTML = "";
+      this._drawMap();
+    }
   }
 
   _haversine(lat1, lon1, lat2, lon2) {

@@ -161,10 +161,10 @@ const STYLE = `
   .st .v { font-size:21px; font-weight:500; line-height:1.1; }
   .st .v.good { color:var(--lx-green); }
   .st .l { font-size:11px; color:var(--lx-t3); margin-top:2px; }
-  .info { height:26px; padding:0 10px; border-radius:13px; display:flex;
+  .info { height:26px; padding:0 4px; display:flex;
           align-items:center; justify-content:center; cursor:pointer; flex:0 0 auto;
-          font-size:12.5px; color:var(--lx-t2); background:var(--lx-bg);
-          border:1px solid var(--lx-line); white-space:nowrap; }
+          font-size:13px; color:var(--lx-t1); background:transparent;
+          border:none; white-space:nowrap; }
   .info:active { transform:scale(.96); }
   .info img { width:17px; height:17px; opacity:.5; }
 
@@ -330,7 +330,7 @@ const STYLE = `
   .notice b { color:var(--lx-blue); }
 
   /* ★ v1.7.6：底部说明（原厂空调页最下方一行浅灰字） */
-  .footnote { margin:22px 16px 0; font-size:12px; line-height:1.6; color:var(--lx-t3); text-align:center; }
+  .footnote { margin:30px 20px 0; font-size:13px; line-height:1.7; color:var(--lx-t3); text-align:center; }
   .add { margin:16px; text-align:center; background:#1A1A1A; color:#fff;
          border-radius:26px; padding:15px; font-size:15px; cursor:pointer;
          transition:transform .13s; }
@@ -478,7 +478,7 @@ class LixiangClimatePage extends HTMLElement {
   /** 空调模式定义（★ 提到方法里：便于测试与复用）。 */
   _modes() {
     return [
-      { key:"ac",      name:"空调",       icon:"ic_home_fan_on.webp",   kind:"climate", field:"ac" },
+      { key:"ac",      name:"空调",       icon:"icon_car_fan.webp",     kind:"climate", field:"ac" },
       { key:"cool",    name:"极速制冷",   icon:"ic_home_ice_cool.webp", kind:"switch",  field:"ac_fast_cold" },
       { key:"heat",    name:"极速制热",   icon:"ic_fasthot_sun.png",    kind:"switch",  field:"ac_fast_hot" },
       { key:"defrost", name:"除雪除冰",   icon:"ic_home_ice_heat.webp", kind:"switch",  field:"ac_defrost" },

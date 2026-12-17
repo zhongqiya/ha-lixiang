@@ -1794,7 +1794,7 @@ class LixiangAppHome extends HTMLElement {
     //   替换 JS 后只要这里的前端号变了，就证明浏览器拿到了新文件。
     try {
       const _vt = root.querySelector("#v-tag");
-      const _FE = "c16";
+      const _FE = "c17";
       /* ★ 2026-12-17（用户要求）：徽标可点击 → 直接打开本集成的实体列表 */
       /* ★ 2026-12-17（车主）：点徽标进「设备」详情页，不是实体列表。
          device_id 动态取（换车/重装都不会失效），取不到时用车主给的那个兜底。 */

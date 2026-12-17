@@ -2444,7 +2444,7 @@ class LixiangAppHome extends HTMLElement {
     //   替换 JS 后只要这里的前端号变了，就证明浏览器拿到了新文件。
     try {
       const _vt = root.querySelector("#v-tag");
-      const _FE = "c16";
+      const _FE = "c17";
       /* ★ 2026-12-17（用户要求）：徽标可点击 → 直接打开本集成的实体列表 */
       /* ★ 2026-12-17（车主）：点徽标进「设备」详情页，不是实体列表。
          device_id 动态取（换车/重装都不会失效），取不到时用车主给的那个兜底。 */
@@ -7077,10 +7077,12 @@ const STYLE = `
   /* ── 顶部状态条（浅灰底）── */
   .top { background:var(--lx-card); padding:8px 16px 12px; }
   .toprow { display:flex; align-items:center; gap:10px; }
-  .back { width:32px; height:32px; border-radius:50%; background:var(--lx-bg);
+  .back { width:36px; height:36px; border-radius:50%; background:var(--lx-bg);
+          border:1px solid #E3E3E8; box-shadow:0 1px 3px rgba(0,0,0,.08);
           display:flex; align-items:center; justify-content:center; cursor:pointer;
           flex:0 0 auto; }
-  .back img { width:18px; height:18px; opacity:.7; }
+  .back img { width:22px; height:22px; opacity:1; }
+  .back:active { background:var(--lx-card); transform:scale(.94); }
   .stat { flex:1; display:flex; justify-content:center; gap:26px; }
   .st { text-align:center; }
   .st .v { font-size:21px; font-weight:500; line-height:1.1; }
@@ -7131,7 +7133,12 @@ const STYLE = `
   /* ★ 2026-10-22：**只有方向盘**开启时整圆变蓝（它只有 1 档）。
      座椅按钮保持白底，靠图标颜色深浅/数量表达档位（官方就是这样），
      否则深灰图标压在蓝底上看不清（实测踩到）。 */
-  .seatbox .sbtn.on:has(img.strgi) { background:var(--lx-blue); }
+  /* ★ v1.7.7 车主定调：**任何按钮开启 = 黑底白图标**（与首页快捷钮同一套反色语言）。
+     档位仍用 1~3 条波浪 / 1~3 片扇叶表达，不再用橙/蓝染色。 */
+  .seatbox .sbtn.on { background:#1B1F27; box-shadow:0 2px 10px rgba(0,0,0,.2); }
+  .seatbox .sbtn.on svg > path { stroke:#FFF; }
+  .seatbox .sbtn.on svg use,
+  .seatbox .sbtn.on svg circle { fill:#FFF; }
   .seatbox .sbtn.on svg { stroke:#FFF; fill:#FFF; }
   /* 加热=描边波浪；通风=实心风扇（官方风格） */
   /* 方向盘用的是官方位图（96×96 正方形）——必须 object-fit:contain，
@@ -7167,16 +7174,16 @@ const STYLE = `
      ic_home_seat_ventilation2 均值 rgb(77,126,245)）。
      档位用**透明度**区分强度：1档 .55 / 2档 .78 / 3档 1.0，
      色相保持官方原色（而不是自己调深浅）。 */
-  .seatbox .sbtn[data-kind="heat"][data-level="1"] svg > path { stroke:#FE8400; fill:none; opacity:.55; }
-  .seatbox .sbtn[data-kind="heat"][data-level="2"] svg > path { stroke:#FE8400; fill:none; opacity:.78; }
-  .seatbox .sbtn[data-kind="heat"][data-level="3"] svg > path { stroke:#FE8400; fill:none; opacity:1; }
+  .seatbox .sbtn[data-kind="heat"][data-level="1"] svg > path,
+  .seatbox .sbtn[data-kind="heat"][data-level="2"] svg > path,
+  .seatbox .sbtn[data-kind="heat"][data-level="3"] svg > path { stroke:#FFF; fill:none; }
 
   .seatbox .sbtn[data-kind="vent"][data-level="1"] svg use,
-  .seatbox .sbtn[data-kind="vent"][data-level="1"] svg circle { fill:#346EFF; opacity:.55; }
+  .seatbox .sbtn[data-kind="vent"][data-level="1"] svg circle,
   .seatbox .sbtn[data-kind="vent"][data-level="2"] svg use,
-  .seatbox .sbtn[data-kind="vent"][data-level="2"] svg circle { fill:#346EFF; opacity:.78; }
+  .seatbox .sbtn[data-kind="vent"][data-level="2"] svg circle,
   .seatbox .sbtn[data-kind="vent"][data-level="3"] svg use,
-  .seatbox .sbtn[data-kind="vent"][data-level="3"] svg circle { fill:#346EFF; opacity:1; }
+  .seatbox .sbtn[data-kind="vent"][data-level="3"] svg circle { fill:#FFF; }
   /* 关闭态用官方灰 #C8C8C8 而非我原来的 #3A3A3A */
   .seatbox .sbtn[data-level="0"] svg path,
   .seatbox .sbtn[data-level="0"] svg use,
@@ -7222,8 +7229,9 @@ const STYLE = `
   .m:active .c { transform:scale(.9); }
   .m .c img { width:28px; height:28px; object-fit:contain; }
   .m .n { font-size:11.5px; color:var(--lx-t2); text-align:center; line-height:1.15; }
-  .m.on .c { background:rgba(10,88,246,.1); }
-  .m.on .n { color:var(--lx-blue); font-weight:500; }
+  .m.on .c { background:#1B1F27; border-color:#1B1F27; }
+  .m.on .c img { filter:brightness(0) invert(1); }
+  .m.on .n { color:var(--lx-t1); font-weight:500; }
   .m.busy .c { opacity:.5; }
   .m .sp { position:absolute; width:22px; height:22px; border-radius:50%;
            border:2.5px solid rgba(10,88,246,.2); border-top-color:var(--lx-blue);

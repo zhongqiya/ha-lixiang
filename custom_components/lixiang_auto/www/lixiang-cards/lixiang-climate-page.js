@@ -67,13 +67,17 @@ const SEAT_POS = {
      原来的 ictemperaturebgi6 对比度极低（min 123 / std 14.6）是错的图
      （x3 为 min 96 / std 18.0，与官方一致）。
      坐标直接在新底图上目视标定：.research/app-icons/x3_calib.png（全部套准）。 */
-  front: { heatL:[33,31], heatR:[67,31],
-           ventL:[33,42], ventR:[67,42] },
-  rear5: { heatL:[33,66], heatM:[50,66], heatR:[67,66],
-           ventL:[33,78], ventR:[67,78] },
-  rear6: { heatL:[33,66], heatR:[67,66],
-           ventL:[33,78], ventR:[67,78] },
-  strg:  [33,17],
+  /* ★★ 2026-12-17 v1.7.6：底图统一换成 seatmap-l9-dark.webp（三排、正俯视），
+     坐标在该图 1086×1467 上按 5% 网格重新标定（_work/l9_grid.png 套准）。
+     前排座垫中心 x=26%/74%，二排同；三排连体长椅 x=33%/67%。 */
+  front: { heatL:[26,30], heatR:[74,30],
+           ventL:[26,42], ventR:[74,42] },
+  rear5: { heatL:[26,60], heatM:[50,60], heatR:[74,60],
+           ventL:[26,71], ventR:[74,71] },
+  rear6: { heatL:[26,60], heatR:[74,60],
+           ventL:[26,71], ventR:[74,71] },
+  third: { heatL:[33,90], heatR:[67,90] },
+  strg:  [17,9],
 };
 
 // ★ 2026-10-14 统一导航助手：**先问外壳**（lx-navigate 事件），被接管就不改 URL。
@@ -157,8 +161,11 @@ const STYLE = `
   .st .v { font-size:21px; font-weight:500; line-height:1.1; }
   .st .v.good { color:var(--lx-green); }
   .st .l { font-size:11px; color:var(--lx-t3); margin-top:2px; }
-  .info { width:32px; height:32px; border-radius:50%; display:flex;
-          align-items:center; justify-content:center; cursor:pointer; flex:0 0 auto; }
+  .info { height:26px; padding:0 10px; border-radius:13px; display:flex;
+          align-items:center; justify-content:center; cursor:pointer; flex:0 0 auto;
+          font-size:12.5px; color:var(--lx-t2); background:var(--lx-bg);
+          border:1px solid var(--lx-line); white-space:nowrap; }
+  .info:active { transform:scale(.96); }
   .info img { width:17px; height:17px; opacity:.5; }
 
   /* ── ★ 座椅可视化区（2026-10-21 新增，对齐官方空调页）─────────────
@@ -248,15 +255,15 @@ const STYLE = `
   /* 关闭态用官方灰 #C8C8C8 而非我原来的 #3A3A3A */
   .seatbox .sbtn[data-level="0"] svg path,
   .seatbox .sbtn[data-level="0"] svg use,
-  .seatbox .sbtn[data-level="0"] svg circle { fill:#C8C8C8; }
-  .seatbox .sbtn[data-level="0"] svg > path { stroke:#C8C8C8; fill:none; }
+  .seatbox .sbtn[data-level="0"] svg circle { fill:#4A4A4A; }
+  .seatbox .sbtn[data-level="0"] svg > path { stroke:#4A4A4A; fill:none; }
   /* 方向盘只有 1 档：开启时整圆蓝色 + 图标转白 */
   .seatbox .sbtn.on img.strgi { filter:brightness(0) invert(1); }
   /* 加热(波浪)是描边型：只对第一层 path 恢复描边 */
   .seatbox .sbtn svg > path { fill:none; stroke:#3A3A3A; }
   .seatbox .sbtn:disabled { opacity:.35; cursor:not-allowed; }
   /* 方向盘加热：顶部居中 */
-  .seatbox .sbtn.strg { left:48.5%; top:12.5%; }
+  .seatbox .sbtn.strg { left:17%; top:9%; }
 
   /* ── 主控区 ── */
   .main { padding:26px 20px 8px; text-align:center; }
@@ -283,11 +290,12 @@ const STYLE = `
        cursor:pointer; padding:4px 0; border-radius:14px;
        transition:background .15s; }
   .m:hover { background:var(--lx-card); }
-  .m .c { width:54px; height:54px; border-radius:50%; background:var(--lx-card);
+  .m .c { width:54px; height:54px; border-radius:50%; background:var(--lx-bg);
+          border:1px solid var(--lx-line);
           display:flex; align-items:center; justify-content:center;
           transition:transform .13s, background .18s; }
   .m:active .c { transform:scale(.9); }
-  .m .c img { width:26px; height:26px; }
+  .m .c img { width:28px; height:28px; object-fit:contain; }
   .m .n { font-size:11.5px; color:var(--lx-t2); text-align:center; line-height:1.15; }
   .m.on .c { background:rgba(10,88,246,.1); }
   .m.on .n { color:var(--lx-blue); font-weight:500; }
@@ -320,6 +328,9 @@ const STYLE = `
             background:rgba(10,88,246,.07); font-size:12px; line-height:1.55;
             display:flex; gap:9px; }
   .notice b { color:var(--lx-blue); }
+
+  /* ★ v1.7.6：底部说明（原厂空调页最下方一行浅灰字） */
+  .footnote { margin:22px 16px 0; font-size:12px; line-height:1.6; color:var(--lx-t3); text-align:center; }
   .add { margin:16px; text-align:center; background:#1A1A1A; color:#fff;
          border-radius:26px; padding:15px; font-size:15px; cursor:pointer;
          transition:transform .13s; }
@@ -469,11 +480,10 @@ class LixiangClimatePage extends HTMLElement {
     return [
       { key:"ac",      name:"空调",       icon:"ic_home_fan_on.webp",   kind:"climate", field:"ac" },
       { key:"cool",    name:"极速制冷",   icon:"ic_home_ice_cool.webp", kind:"switch",  field:"ac_fast_cold" },
-      { key:"heat",    name:"极速制热",   icon:"ic_home_fan_off.webp",  kind:"switch",  field:"ac_fast_hot" },
+      { key:"heat",    name:"极速制热",   icon:"ic_fasthot_sun.png",    kind:"switch",  field:"ac_fast_hot" },
       { key:"defrost", name:"除雪除冰",   icon:"ic_home_ice_heat.webp", kind:"switch",  field:"ac_defrost" },
-      // ★ 2026-10-09：后视镜加热（switch rmCtrl，实车实测可用）
-      { key:"mirror",  name:"后视镜加热", icon:"ic_home_rearmirroheat_on_lisa.png",
-        kind:"switch", field:"mirror" },
+      /* ★ 2026-12-17 v1.7.6：按原厂空调页只保留 4 个模式钮，
+         「后视镜加热」从本页移除（车控首页 8 个快捷钮里仍可操作）。 */
     ];
   }
 
@@ -499,20 +509,19 @@ class LixiangClimatePage extends HTMLElement {
       <div class="top">
         <div class="toprow">
           <div class="back" id="back" role="button" tabindex="0" aria-label="返回">
-            <img src="${__iconBase}/ic_home_return_left.webp" onerror="__lxIconFallback(this)" alt="">
+            <img src="${__iconBase}/ic_home_return_left.webp" alt=""
+               onerror="this.onerror=null;this.src='/lixiang_auto/lixiang-icons/ic_home_return_left.webp'">
           </div>
           <div class="stat">
             <div class="st"><div class="v" id="v-room">—</div><div class="l">车内温度</div></div>
             <div class="st"><div class="v good" id="v-aqi">—</div><div class="l" id="l-aqi">空气</div></div>
           </div>
-          <div class="info" id="info" role="button" tabindex="0" aria-label="空调信息">
-            <img src="${__iconBase}/ic_home_dialogue.png" alt="" onerror="this.style.visibility='hidden'">
-          </div>
+          <div class="info" id="info" role="button" tabindex="0" aria-label="按时出发">按时出发</div>
         </div>
       </div>
 
       <div class="seatbox" id="seatbox">
-        <img class="bg" id="seatbg" src="${__seatBase}/seatmap-l6.webp" alt="座椅布局">
+        <img class="bg" id="seatbg" src="${__seatBase}/seatmap-l9-dark.webp" alt="座椅布局">
         <div class="sbtns" id="sbtns"></div>
       </div>
 
@@ -527,18 +536,23 @@ class LixiangClimatePage extends HTMLElement {
 
       <div class="modes" id="modes"></div>
 
+      <div class="schwrap" id="schwrap" hidden>
       <div class="sect">
         <h2>按时出发</h2>
         <div id="scheds"></div>
       </div>
 
       <div class="notice">
-        <img src="${__iconBase}/ic_home_control.webp" onerror="__lxIconFallback(this)" alt="" style="width:17px;height:17px;flex:0 0 auto;margin-top:1px">
+        <img src="${__iconBase}/ic_home_control.webp" alt="" style="width:17px;height:17px;flex:0 0 auto;margin-top:1px"
+             onerror="this.onerror=null;this.src='/lixiang_auto/lixiang-icons/ic_home_control.webp'">
         <div><b>按时出发暂不可用。</b>该功能的控制指令走 LiNdn（JOB）通道，集成尚未打通，
           因此仅能展示、不能新增或修改。请在理想 App 内设置。</div>
       </div>
 
       <div class="add ro" id="add" role="button" tabindex="0" aria-label="添加定时">添加</div>
+      </div><!-- /#schwrap -->
+
+      <div class="footnote">空调将以自动模式最大风量运行，30 分钟无人上车将自动关闭。</div>
       <div class="toast" role="status" aria-live="polite"></div>
     `;
     this.appendChild(root);
@@ -550,6 +564,17 @@ class LixiangClimatePage extends HTMLElement {
     };
     this._a11y(this.querySelector("#back"), "返回", back);
     this.querySelector("#back").addEventListener("click", back);
+
+    /* ★ v1.7.6：按时出发默认折叠 —— 与原厂一致：右上角一个文字入口，
+       点开才显示时段列表（本集成 JOB 通道未打通，列表只读）。 */
+    const il = this.querySelector("#info");
+    const toggleSched = () => {
+      const w = this.querySelector("#schwrap");
+      if (!w) return;
+      w.hidden = !w.hidden;
+      il.style.background = w.hidden ? "" : "var(--lx-card)";
+    };
+    if (il) { this._a11y(il, "按时出发", toggleSched); il.addEventListener("click", toggleSched); }
 
     // 温度 ±
     const step = (d) => this._stepTemp(d);
@@ -568,7 +593,8 @@ class LixiangClimatePage extends HTMLElement {
         const d = document.createElement("div");
         d.className = "m"; d.dataset.k = m.key;
         d.innerHTML = `<div class="c" style="position:relative"><img src="${__iconBase}/${m.icon}" alt=""
-          onerror="this.src='${__iconBase}/ic_home_fan_on.webp'"><div class="sp"></div></div>
+          data-i="${m.icon}"
+          onerror="if(this.dataset.s!=='2'){var d=this.dataset;if(d.s!=='1'){d.s='1';this.src='/lixiang_auto/lixiang-icons/'+d.i;}else{d.s='2';this.src='/lixiang_auto/lixiang-icons/ic_home_fan_on.webp';}}"><div class="sp"></div></div>
           <div class="n">${m.name}</div>`;
         const act = () => this._tapMode(m);
         this._a11y(d, m.name, act);
@@ -656,7 +682,9 @@ class LixiangClimatePage extends HTMLElement {
     // —— ① 选底图 ——
     // 集成 fan.py 已按能力表生成实体：6座车才有三排座椅实体
     const is6 = !!(this._eid("seat_tl_heat") || this._eid("seat_tr_heat"));
-    const map = is6 ? "seatmap-l8.webp" : "seatmap-l6.webp";
+    /* ★ v1.7.6：L9 定制版固定用三排底图（与理想 App 一致）；
+       三排按钮按实体有无渲染，无实体的车只是空着，不会出错。 */
+    const map = "seatmap-l9-dark.webp";
     const want = `${__seatBase}/${map}`;
     if (bg.getAttribute("src") !== want) {
       bg.onerror = () => {
@@ -688,6 +716,8 @@ class LixiangClimatePage extends HTMLElement {
     defs.push({ k: "sl_heat", pos: rear.heatL, field: "seat_rl_heat", kind: "heat", title: "二排左座椅加热" });
     if (!is6) defs.push({ k: "sm_heat", pos: rear.heatM, field: "seat_rc_heat", kind: "heat", title: "二排中座椅加热" });
     defs.push({ k: "sr_heat", pos: rear.heatR, field: "seat_rr_heat", kind: "heat", title: "二排右座椅加热" });
+    defs.push({ k: "tl_heat", pos: (P.third||{}).heatL || [33,90], field: "seat_tl_heat", kind: "heat", title: "三排左座椅加热" });
+    defs.push({ k: "tr_heat", pos: (P.third||{}).heatR || [67,90], field: "seat_tr_heat", kind: "heat", title: "三排右座椅加热" });
     defs.push({ k: "sl_vent", pos: rear.ventL, field: "seat_rl_vent", kind: "vent", title: "二排左座椅通风" });
     defs.push({ k: "sr_vent", pos: rear.ventR, field: "seat_rr_vent", kind: "vent", title: "二排右座椅通风" });
 
@@ -712,8 +742,8 @@ class LixiangClimatePage extends HTMLElement {
         b.innerHTML = d.kind === "strg"
           /* ★ 2026-10-22：方向盘加热用**官方素材** ic_home_steering_on/off.webp
              （方向盘 + 三条橙色竖直波浪），比自绘 SVG 更准且与 App 一致。 */
-          ? `<img src="${__iconBase}/ic_home_steering_on.webp" alt=""
-                 onerror="__lxIconFallback(this)" class="strgi">`
+          ? `<img src="${__iconBase}/ic_home_steering_on.webp" alt="" class="strgi"
+                 onerror="this.onerror=null;this.src='/lixiang_auto/lixiang-icons/ic_home_steering_on.webp'">`
           : d.kind === "heat"
           /* ★ 2026-10-22（车主："加热的方向要转90度"）：
              原来画的是**横向**波浪（M4 9c2-2... 水平走向），
@@ -788,7 +818,7 @@ class LixiangClimatePage extends HTMLElement {
 
     // 温度
     const t = this._num(this._eid("target_temp"));
-    q("#v-temp").textContent = t == null ? "—" : (Number.isInteger(t) ? t : t.toFixed(1));
+    q("#v-temp").textContent = t == null ? "—" : t.toFixed(1);   /* 原厂 24.0°C */
     const dec = q("#dec"), inc = q("#inc");
     const ts = this._st(this._eid("target_temp"));
     if (ts && ts.attributes) {

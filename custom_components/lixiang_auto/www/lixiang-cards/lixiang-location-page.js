@@ -110,7 +110,7 @@ const STYLE = `
     font-family:"Licium",-apple-system,"PingFang SC",sans-serif; }
 
   /* ── 地图区 ── */
-  .mapwrap { position:relative; height:340px; background:#E8EEF4; overflow:hidden; }
+  .mapwrap { position:relative; height:646px; background:#E8EEF4; overflow:hidden; }
   /* ── 自建地图（高德瓦片，免 key/免登录）── */
   .tiles { position:absolute; inset:0; cursor:grab; touch-action:none; }
   .tiles.grabbing { cursor:grabbing; }
@@ -119,11 +119,12 @@ const STYLE = `
   /* ★ 2026-10-03：车标改为【小车图形】（对齐 App）——
      原来是个 36px 大圆点，太大且不像车，无法表达"车辆位置"。
      小车用已有的 icon_car_loc.webp，尺寸收小到 22px。 */
-  .puck { position:absolute; width:22px; height:22px; margin:-11px 0 0 -11px;
-          display:flex; align-items:center; justify-content:center;
-          pointer-events:none; z-index:4; }
-  .puck img { width:22px; height:22px;
-              filter:drop-shadow(0 1px 3px rgba(0,0,0,.45)); }
+  /* ★ v1.8.1：车标改为自绘俯视车形（原来 22px 位图糊成一团） */
+  .puck, #simcar { position:absolute; width:40px; height:62px;
+          margin:-31px 0 0 -20px; pointer-events:none;
+          filter:drop-shadow(0 3px 6px rgba(0,0,0,.42)); }
+  .puck { z-index:4; }
+  .puck svg, #simcar svg { width:40px; height:62px; display:block; }
   .mapctl { position:absolute; right:12px; bottom:12px; display:flex;
             flex-direction:column; gap:6px; z-index:5; }
   .mapctl span { width:32px; height:32px; border-radius:8px;
@@ -165,23 +166,25 @@ const STYLE = `
   #trackcv { position:absolute; inset:0; width:100%; height:100%;
              pointer-events:none; z-index:3; display:none; }
   #trackcv.on { display:block; }
-  #simcar { position:absolute; width:26px; height:26px; margin:-13px 0 0 -13px;
-            z-index:7; display:none; pointer-events:none;
-            filter:drop-shadow(0 2px 5px rgba(0,0,0,.5)); }
+  #simcar { z-index:7; display:none; }
   #simcar.on { display:block; }
   /* 轨迹顶栏：时段 + 关闭 */
-  .trk-hd { position:absolute; left:12px; right:12px; top:12px; z-index:8;
-            display:none; align-items:center; gap:8px; }
+  .trk-hd { position:absolute; left:14px; right:14px; top:14px; z-index:8;
+            display:none; align-items:center; gap:10px; }
   .trk-hd.on { display:flex; }
   .trk-hd .sp { display:inline-flex; gap:3px; padding:4px; border-radius:20px;
                 background:rgba(255,255,255,.97); box-shadow:0 2px 8px rgba(0,0,0,.14); }
   .trk-hd .sp i { font-style:normal; font-size:12.5px; padding:5px 11px;
                   border-radius:16px; color:#444; cursor:pointer; white-space:nowrap; }
   .trk-hd .sp i.on { background:#1B1F27; color:#fff; }
-  .trk-hd .x { margin-left:auto; width:32px; height:32px; border-radius:50%;
-               background:rgba(255,255,255,.97); display:flex; align-items:center;
-               justify-content:center; font-size:18px; color:#333; cursor:pointer;
-               box-shadow:0 2px 8px rgba(0,0,0,.14); }
+  /* 退出按钮：与页面返回按钮同款（38px 白圆 + 1px 描边 + 返回箭头） */
+  .trk-hd .x { width:38px; height:38px; border-radius:50%;
+               background:rgba(255,255,255,.95); border:1px solid #E3E3E8;
+               display:flex; align-items:center; justify-content:center;
+               cursor:pointer; box-shadow:0 1px 5px rgba(0,0,0,.12); flex:0 0 auto; }
+  .trk-hd .x:active { transform:scale(.93); }
+  .trk-hd .x img { width:19px; height:19px; opacity:.75; }
+  .trk-hd .sp { margin-left:auto; }
   /* 轨迹底栏：统计 + 模拟 */
   .trk-ft { position:absolute; left:12px; right:12px; bottom:12px; z-index:8;
             display:none; flex-direction:column; gap:7px; }
@@ -216,6 +219,7 @@ const STYLE = `
   .mapwrap.trkmode .mapctl { display:none; }
   .mapwrap.trkmode .puck { display:none !important; }
   .mapwrap.trkmode .tbtn#btn-track { display:none; }
+  .mapwrap.trkmode .back { display:none; }
 
   /* ── 地址卡 ── */
   .addr { padding:16px 20px 14px; display:flex; align-items:flex-start; gap:12px; }
@@ -334,14 +338,26 @@ class LixiangLocationPage extends HTMLElement {
 
   _build() {
     while (this.firstChild) this.removeChild(this.firstChild);
+    // ★ v1.8.1 自绘俯视车形：车身 / 前挡风 / 后窗 / 车顶，白描边保证深色卫星图上可辨
+    const CAR = `<svg viewBox="0 0 34 52" xmlns="http://www.w3.org/2000/svg">
+      <rect x="6.3" y="2.2" width="21.4" height="47.6" rx="6.6"
+            fill="#3A3F49" stroke="#FFFFFF" stroke-width="2.2"/>
+      <path d="M10.9 13.4h12.2l-.9-3.7c-.34-1.3-1.42-2.2-2.74-2.2h-4.9c-1.32 0-2.4.9-2.74 2.2z"
+            fill="#CBD9E8"/>
+      <path d="M10.9 37.2h12.2l-.9 3.7c-.34 1.3-1.42 2.2-2.74 2.2h-4.9c-1.32 0-2.4-.9-2.74-2.2z"
+            fill="#B3C5D8"/>
+      <rect x="11.4" y="15.6" width="11.2" height="18.8" rx="2" fill="#191E25"/>
+      <rect x="12.4" y="16.6" width="9.2" height="16.8" rx="1.5" fill="#252B33"/>
+      <path d="M6.1 20.2h1.5M26.4 20.2h1.5" stroke="#939CA9" stroke-width="1.7" stroke-linecap="round"/>
+      <path d="M8.8 45.2h16.4" stroke="#2B3038" stroke-width="1.4" stroke-linecap="round"/>
+    </svg>`;
     const st = document.createElement("style"); st.textContent = STYLE; this.appendChild(st);
     const root = document.createElement("div");
     root.className = "root"; root.dataset.theme = (this._config && this._config.theme) || "light";
     root.innerHTML = `
       <div class="mapwrap" id="mapwrap">
         <div class="tiles" id="tiles"></div>
-        <div class="puck" id="puck" style="display:none">
-          <img src="${__iconBase}/icon_car_loc.webp" onerror="__lxIconFallback(this)" alt="车辆位置"></div>
+        <div class="puck" id="puck" style="display:none" role="img" aria-label="车辆位置">${CAR}</div>
         <div class="mapctl">
           <span id="cz-in" role="button" tabindex="0" aria-label="放大">+</span>
           <span id="cz-out" role="button" tabindex="0" aria-label="缩小">−</span>
@@ -367,13 +383,14 @@ class LixiangLocationPage extends HTMLElement {
                aria-label="行驶轨迹">行驶轨迹</div>
         </div>
         <canvas id="trackcv"></canvas>
-        <img id="simcar" src="${__iconBase}/icon_car_loc.webp"
-             onerror="__lxIconFallback(this)" alt="">
+        <div id="simcar" aria-hidden="true">${CAR}</div>
         <div class="trk-hd" id="trk-hd">
+          <div class="x" id="trk-x" role="button" tabindex="0" aria-label="退出轨迹">
+            <img src="${__iconBase}/ic_home_return_left.webp"
+                 onerror="__lxIconFallback(this)" alt=""></div>
           <span class="sp" id="trk-sp">
             <i data-r="today" class="on">今天</i><i data-r="24h">24 小时</i><i data-r="7d">7 天</i>
           </span>
-          <div class="x" id="trk-x" role="button" tabindex="0" aria-label="关闭轨迹">×</div>
         </div>
         <div class="trk-ft" id="trk-ft">
           <div class="card"><div class="stat" id="trk-stat">—</div></div>
@@ -719,12 +736,33 @@ class LixiangLocationPage extends HTMLElement {
       // 拖拽平移
       let sx = 0, sy = 0, ox = 0, oy = 0, drag = false;
       const down = (e) => {
+        // ★ v1.8.1 双指捏合：记下初始指距与当前级别，move 里按 log2 比例换算
+        if (e.touches && e.touches.length === 2) {
+          drag = false;
+          this._pinch = {
+            d: Math.hypot(e.touches[0].clientX - e.touches[1].clientX,
+                          e.touches[0].clientY - e.touches[1].clientY),
+            zf: this._map.z,
+          };
+          e.preventDefault(); return;
+        }
         drag = true; box.classList.add("grabbing");
         const p = e.touches ? e.touches[0] : e;
         sx = p.clientX; sy = p.clientY; ox = this._map.px || 0; oy = this._map.py || 0;
         e.preventDefault();
       };
       const move = (e) => {
+        if (e.touches && e.touches.length === 2 && this._pinch) {
+          const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX,
+                               e.touches[0].clientY - e.touches[1].clientY);
+          if (this._pinch.d > 8 && d > 8) {
+            const zc = Math.max(3, Math.min(18,
+                       this._pinch.zf + Math.log2(d / this._pinch.d)));
+            const zi = Math.round(zc);
+            if (zi !== this._map.z) { this._map.z = zi; this._drawMap(); }
+          }
+          e.preventDefault(); return;
+        }
         if (!drag) return;
         const p = e.touches ? e.touches[0] : e;
         this._map.px = ox + (sx - p.clientX);
@@ -732,7 +770,7 @@ class LixiangLocationPage extends HTMLElement {
         this._positionTiles();
         e.preventDefault();
       };
-      const up = () => { drag = false; box.classList.remove("grabbing"); };
+      const up = () => { drag = false; this._pinch = null; box.classList.remove("grabbing"); };
       box.addEventListener("mousedown", down);
       box.addEventListener("touchstart", down, { passive: false });
       window.addEventListener("mousemove", move);
@@ -741,6 +779,10 @@ class LixiangLocationPage extends HTMLElement {
       window.addEventListener("touchend", up);
       // 双击放大
       box.addEventListener("dblclick", () => this._zoomMap(1));
+      box.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        this._zoomMap(e.deltaY < 0 ? 1 : -1);
+      }, { passive: false });
     }
     // 缩放 / 回到车辆
     const wire = (sel, fn, label) => {

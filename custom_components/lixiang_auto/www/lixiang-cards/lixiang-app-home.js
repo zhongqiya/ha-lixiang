@@ -1794,7 +1794,7 @@ class LixiangAppHome extends HTMLElement {
     //   替换 JS 后只要这里的前端号变了，就证明浏览器拿到了新文件。
     try {
       const _vt = root.querySelector("#v-tag");
-      const _FE = "c20";
+      const _FE = "c21";
       /* ★ 2026-12-17（用户要求）：徽标可点击 → 直接打开本集成的实体列表 */
       /* ★ 2026-12-17（车主）：点徽标进「设备」详情页，不是实体列表。
          device_id 动态取（换车/重装都不会失效），取不到时用车主给的那个兜底。 */
@@ -2100,7 +2100,26 @@ class LixiangAppHome extends HTMLElement {
     wire("#c-ac", nav.climate || "/lixiang/climate");
     wire("#c-loc", nav.location || "/lixiang/location");
     wire("#c-batt", nav.charge || "/lixiang/charge");
-    wire("#t", nav.vinfo || "/lixiang/vinfo");
+    // ★ v1.8.1：点标题 → Marketplace（设置 → Marketplace，集成更新在那里点）
+    //   车辆信息页入口仍在右侧「钥匙」(#e-key)，不会丢。
+    {
+      const _t = this.querySelector("#t");
+      if (_t && !_t.dataset.gomkt) {
+        _t.dataset.gomkt = "1";
+        _t.style.cursor = "pointer";
+        _t.setAttribute("role", "button");
+        _t.setAttribute("tabindex", "0");
+        _t.setAttribute("aria-label", "打开 Marketplace 更新集成");
+        const _go = (ev) => {
+          if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+          this._goMarketplace();
+        };
+        _t.addEventListener("click", _go);
+        _t.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") _go(ev);
+        });
+      }
+    }
     wire("#e-key", nav.vinfo || "/lixiang/vinfo");
     wire("#e-task", nav.task || "/lixiang/task");
     wire("#e-scene", nav.scene || "/lixiang/scene");
@@ -2980,6 +2999,20 @@ class LixiangAppHome extends HTMLElement {
     for (const p of parts) if (!uniq.includes(p)) uniq.push(p);
     if (uniq.length) return uniq.slice(0, 3).join(" ");
     return j.display_name ? String(j.display_name).split(",").slice(0, 2).join(" ").trim() : null;
+  }
+
+  /** ★ v1.8.1：打开 Marketplace（2026.11 起 HACS 并入核心，路由 /marketplace）。 */
+  _goMarketplace() {
+    try {
+      history.pushState(null, "", "/marketplace");
+      this.dispatchEvent(new CustomEvent("location-changed", { bubbles: true, composed: true }));
+    } catch (e) { /* 忽略 */ }
+    // 路由没被接管时兜底直跳（旧 /hacs 也会被重定向到市场）
+    setTimeout(() => {
+      if (!String(location.pathname || "").includes("marketplace")) {
+        location.href = "/marketplace";
+      }
+    }, 900);
   }
 
   _drawHomeMap(la, lo) {

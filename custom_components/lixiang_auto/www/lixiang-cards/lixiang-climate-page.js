@@ -273,7 +273,7 @@ const STYLE = `
   .seatbox .sbtn svg > path { fill:none; stroke:#3A3A3A; }
   .seatbox .sbtn:disabled { opacity:.35; cursor:not-allowed; }
   /* 方向盘加热：顶部居中 */
-  .seatbox .sbtn.strg { left:17%; top:9%; }
+  .seatbox .sbtn.strg { left:26%; top:8%; }
 
   /* ── 主控区 ── */
   .main { padding:26px 20px 8px; text-align:center; }
@@ -510,19 +510,33 @@ class LixiangClimatePage extends HTMLElement {
       case "ac":    // 四叶实心风扇：直接用集成内置原厂位图（形态最准）
         return '<img src="${__iconBase}/icon_car_fan.webp" alt="" data-i="icon_car_fan.webp"'
           + ' onerror="if(this.dataset.s!==\'1\'){this.dataset.s=\'1\';this.src=\'/lixiang_auto/lixiang-icons/icon_car_fan.webp\';}">';
-      case "cool":  // 六角雪花（粗主干 + 六个小枝，对齐原厂厚度）
-        return S('<path d="M12 2.6v18.8"/>'
-          + '<path d="M3.9 7.3 20.1 16.7"/><path d="M20.1 7.3 3.9 16.7"/>'
-          + '<path d="M12 6.1 14.6 3.5M12 6.1 9.4 3.5M12 17.9 14.6 20.5M12 17.9 9.4 20.5"/>'
-          + '<path d="M6.6 9.0 4.1 7.9M17.4 15.0 19.9 16.1M6.6 15.0 4.1 16.1M17.4 9.0 19.9 7.9"/>', 2.1);
-      case "heat":  // 太阳：粗圆环 + 八道短光
-        return S('<circle cx="12" cy="12" r="3.7" stroke-width="2.4"/>'
-          + '<path d="M12 2.4v2.3M12 19.3v2.3M2.4 12h2.3M19.3 12h2.3"/>'
-          + '<path d="M5.1 5.1 6.7 6.7M17.3 17.3l1.6 1.6M18.9 5.1 17.3 6.7M6.7 17.3 5.1 18.9"/>', 2.2);
-      case "defrost": // 扇形除霜：底边 + 三层同心弧（原厂「出风/除霜」符号）
-        return S('<path d="M2.8 18.4h18.4"/>'
-          + '<path d="M4.6 18.4a7.4 7.4 0 0 1 14.8 0"/>'
-          + '<path d="M8.2 18.4a3.8 3.8 0 0 1 7.6 0"/>', 2.2);
+      case "cool": {  // 标准六角雪花：6 条主枝，每枝末端外张 V 形分叉（对齐原厂）
+        let g = "";
+        for (let i = 0; i < 6; i++) {
+          const a = i * Math.PI / 3;
+          const sx = Math.sin(a), sy = -Math.cos(a);
+          g += `<path d="M12 12L${(12 + 9.8 * sx).toFixed(2)} ${(12 + 9.8 * sy).toFixed(2)}"/>`;
+          const bx = 12 + 6.8 * sx, by = 12 + 6.8 * sy;
+          for (const s of [-1, 1]) {
+            const aa = a + s * 0.88;
+            g += `<path d="M${bx.toFixed(2)} ${by.toFixed(2)}L${(bx + 2.9 * Math.sin(aa)).toFixed(2)} ${(by - 2.9 * Math.cos(aa)).toFixed(2)}"/>`;
+          }
+        }
+        return S(g, 2.0);
+      }
+      case "heat":  // 太阳：粗圆环 + 八块方形光芒（原厂是方块，不是细线）
+        return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"'
+          + ' stroke-width="2.6" stroke-linecap="butt" stroke-linejoin="miter">'
+          + '<circle cx="12" cy="12" r="3.9"/>'
+          + '<path d="M12 2.2v2.4M12 19.4v2.4M2.2 12h2.4M19.4 12h2.4"/>'
+          + '<path d="M5.2 5.2 6.9 6.9M17.1 17.1l1.7 1.7M18.8 5.2 17.1 6.9M6.9 17.1 5.2 18.8"/>'
+          + '</svg>';
+      case "defrost": // 原厂：扇形外框（上弧 + 两侧内收）+ 内部三条竖直波浪
+        return S('<path d="M5.3 12.9C5.3 5.0 18.7 5.0 18.7 12.9"/>'
+          + '<path d="M5.3 12.9v1.3M18.7 12.9v1.3"/>'
+          + '<path d="M8.7 10.3c-1.05 1.0-1.05 2.0 0 3.0s1.05 2.0 0 3.0s-1.05 2.0 0 3.0"/>'
+          + '<path d="M12 10.0c-1.05 1.0-1.05 2.0 0 3.0s1.05 2.0 0 3.0s-1.05 2.0 0 3.0"/>'
+          + '<path d="M15.3 10.3c-1.05 1.0-1.05 2.0 0 3.0s1.05 2.0 0 3.0s-1.05 2.0 0 3.0"/>', 1.9);
       default:
         return S('<circle cx="12" cy="12" r="7"/>');
     }
@@ -755,8 +769,12 @@ class LixiangClimatePage extends HTMLElement {
     defs.push({ k: "sl_heat", pos: rear.heatL, field: "seat_rl_heat", kind: "heat", title: "二排左座椅加热" });
     if (!is6) defs.push({ k: "sm_heat", pos: rear.heatM, field: "seat_rc_heat", kind: "heat", title: "二排中座椅加热" });
     defs.push({ k: "sr_heat", pos: rear.heatR, field: "seat_rr_heat", kind: "heat", title: "二排右座椅加热" });
-    defs.push({ k: "tl_heat", pos: (P.third||{}).heatL || [33,90], field: "seat_tl_heat", kind: "heat", title: "三排左座椅加热" });
-    defs.push({ k: "tr_heat", pos: (P.third||{}).heatR || [67,90], field: "seat_tr_heat", kind: "heat", title: "三排右座椅加热" });
+    /* ★ v1.7.9：第三排实体 id 不一定叫 seat_tl_heat（车型/固件不同），
+       与方向盘同样加「中文名 + fan 域」兜底，否则整排按钮静默消失。 */
+    const _tl = this._eid("seat_tl_heat") || this._findByFriendly("三排左座椅加热", "fan");
+    const _tr = this._eid("seat_tr_heat") || this._findByFriendly("三排右座椅加热", "fan");
+    defs.push({ k: "tl_heat", pos: (P.third||{}).heatL || [33,90], field: "seat_tl_heat", eid: _tl || undefined, kind: "heat", title: "三排左座椅加热" });
+    defs.push({ k: "tr_heat", pos: (P.third||{}).heatR || [67,90], field: "seat_tr_heat", eid: _tr || undefined, kind: "heat", title: "三排右座椅加热" });
     defs.push({ k: "sl_vent", pos: rear.ventL, field: "seat_rl_vent", kind: "vent", title: "二排左座椅通风" });
     defs.push({ k: "sr_vent", pos: rear.ventR, field: "seat_rr_vent", kind: "vent", title: "二排右座椅通风" });
 

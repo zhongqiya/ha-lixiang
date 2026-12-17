@@ -690,7 +690,7 @@ const STYLE = `
   .title { font-size:26px; font-weight:600; letter-spacing:.2px; line-height:1.15; }
   .ranges { display:flex; align-items:baseline; gap:14px; margin-top:8px; flex-wrap:wrap; }
   .rg { display:flex; align-items:baseline; gap:4px; }
-  .rg img { width:17px; height:17px; transform:translateY(2px); }
+  .rg img { width:12px; height:17px; object-fit:contain; transform:translateY(2px); }
   .rg .v { font-family:"LxNum",sans-serif; font-size:18px; font-weight:600; }
   .rg .v.na { color:var(--lx-t3); font-size:15px; }
   .rg .u { font-size:13px; color:var(--lx-t3); }
@@ -1794,7 +1794,7 @@ class LixiangAppHome extends HTMLElement {
     //   替换 JS 后只要这里的前端号变了，就证明浏览器拿到了新文件。
     try {
       const _vt = root.querySelector("#v-tag");
-      const _FE = "c18";
+      const _FE = "c19";
       /* ★ 2026-12-17（用户要求）：徽标可点击 → 直接打开本集成的实体列表 */
       /* ★ 2026-12-17（车主）：点徽标进「设备」详情页，不是实体列表。
          device_id 动态取（换车/重装都不会失效），取不到时用车主给的那个兜底。 */

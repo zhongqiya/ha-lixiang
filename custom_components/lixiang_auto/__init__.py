@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from homeassistant.config_entries import ConfigEntry
@@ -18,7 +19,7 @@ from homeassistant.const import Platform
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant, ServiceResponse, SupportsResponse
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import (
     config_validation as cv,
     aiohttp_client,
@@ -173,6 +174,46 @@ PLATFORMS: list[Platform] = [
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 _LOGGER = logging.getLogger(LOGGER_NAME)
+
+
+# ============================================================================
+# ★ v1.8.7 启动安全网（治本）
+#
+# 事故：v1.8.6 的 async_setup_entry 里串了一长串**没有总时长上限**的网络调用
+#   （充电累计量 / 本月里程 / 本月充电量 / 任务大师 / basics / VSS 高频+中频+低频 /
+#     车型探测 / 车辆显示名 / 任务字典 …，每个底层各自 20s 超时）。
+#   任一处变慢或挂住时，async_setup_entry 永不返回 →
+#   HA bootstrap 停在 "Waiting for integrations to complete setup" →
+#   **所有自动化都不注册触发器**（实体还显示 on，极具欺骗性）。
+#
+# 治法（三条，缺一不可）：
+#   ① 关键路径给「总预算」：first_refresh 超过 _SETUP_FIRST_REFRESH_TIMEOUT 就
+#      raise ConfigEntryNotReady —— HA 立刻让出 bootstrap 并安排后台重试，
+#      启动绝不会再被这一个集成挂住。
+#   ② 非关键探测（车型能力/显示名/功能探测/车辆配置/账号角色）各自套预算，
+#      超时只降级（功能表回退到本地能力表），绝不向上抛。
+#   ③ 任务字典的网络刷新从 setup 路径挪到后台任务（本地缓存仍同步读，UI 立即可用）。
+# ============================================================================
+_SETUP_FIRST_REFRESH_TIMEOUT = 45.0   # 首次取数总预算（决定本 entry 能否加载）
+_SETUP_PROBE_TIMEOUT = 12.0           # 单项联网探测预算
+_SETUP_LOCAL_TIMEOUT = 15.0           # 本地文件 / 注册表类预算
+_SETUP_FORWARD_TIMEOUT = 60.0         # 实体平台构建总预算
+
+
+async def _bounded(awaitable, timeout: float, label: str):
+    """给一个步骤套硬超时；超时或失败都只降级（返回 None），不向上抛。
+
+    专供 setup 阶段的可选步骤使用 —— 宁少几个实体，也绝不把集成加载挂住。
+    """
+    try:
+        return await asyncio.wait_for(awaitable, timeout)
+    except asyncio.TimeoutError:
+        _LOGGER.warning("%s 超时（>%.0fs），已降级继续（不影响集成加载）",
+                        label, timeout)
+        return None
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("%s 失败（已降级继续）: %s", label, err)
+        return None
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
@@ -404,13 +445,57 @@ async def _async_enable_ui_required_entities(hass: HomeAssistant) -> int:
         return 0
 
 
+async def _async_initial_refresh(coordinator) -> None:
+    """首次取数（后台跑，绝不阻塞 setup）。
+
+    ★ 1.8.9：云端慢时单次 HTTP 就可能撞 20s 读超时，basics + VSS 串行下来
+      必然超过任何"能接受"的 setup 预算。所以把首次取数彻底挪到后台：
+      集成先加载、实体先建出来，数据到了 coordinator 自动通知实体刷新。
+      超时/失败只记一条日志，交给常态轮询兜底。
+    """
+    budget = _SETUP_FIRST_REFRESH_TIMEOUT * 2
+    # setup 阶段会把 vehicle_name_info 之类附加字段写进 data；refresh 是整体替换
+    # data，这里把附加字段保住，避免首次取数一完成就把设备名信息冲掉。
+    _extra = {k: v for k, v in (coordinator.data or {}).items() if k == "vehicle_name_info"}
+    try:
+        await asyncio.wait_for(coordinator.async_refresh(), timeout=budget)
+    except asyncio.TimeoutError:
+        _LOGGER.warning(
+            "首次取数超过 %.0fs（云端过慢），已转为常态轮询；"
+            "集成与实体已正常加载，数据稍后自动补齐", budget)
+    except asyncio.CancelledError:
+        raise
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("首次取数失败（%s），已转为常态轮询，稍后自动重试", err)
+    finally:
+        if _extra and isinstance(coordinator.data, dict):
+            for _k, _v in _extra.items():
+                coordinator.data.setdefault(_k, _v)
+
+
+async def _async_task_dict_bg(hass: HomeAssistant, coordinator) -> None:
+    """（后台）任务字典按新鲜度补拉 —— 从 setup 路径挪出来，绝不参与启动等待。"""
+    try:
+        await asyncio.wait_for(
+            coordinator.async_refresh_task_dict_if_stale(),
+            timeout=_SETUP_PROBE_TIMEOUT * 3,
+        )
+    except asyncio.TimeoutError:
+        _LOGGER.warning("任务字典后台刷新超时（不影响集成与已有任务）")
+    except asyncio.CancelledError:
+        raise
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("任务字典后台刷新失败: %s", err)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # ★ 前端卡片静态资源（7 个自定义卡片随集成发布）
     #   URL: /lixiang_auto/lixiang-cards/<name>.js
     #   放在 entry 开头：只注册一次，且卡片不可用不应影响集成
     # ★ 2026-10-12：启用前端页面需要的诊断类实体（老版本注册时被禁用，
     #   导致二级页面拿不到数据）。只动集成自己禁用的，不动用户禁用的。
-    await _async_enable_ui_required_entities(hass)
+    await _bounded(_async_enable_ui_required_entities(hass),
+                   _SETUP_LOCAL_TIMEOUT, "启用前端页面所需实体")
     try:
         from pathlib import Path as _Path
 
@@ -596,12 +681,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     coordinator = LiCarCoordinator(hass, client, li_api=li_api, entry=entry)
 
-    # 首次刷新（验证凭据）
-    await coordinator.async_config_entry_first_refresh()
+    # ★ v1.8.7：首次刷新（验证凭据）必须带【总预算】。
+    #   超预算 → ConfigEntryNotReady：HA 把它记为「稍后重试」并**立即让出 bootstrap**，
+    #   本集成再也不会把整个 HA 启动挂住（全屋自动化全部失效的根因就是它）。
+    # ★ 1.8.9：首次取数【不再阻塞 setup】。
+    #   实测：云端 id.lixiang.com 慢的时候，单次读取就撞 20s 读超时，basics +
+    #   VSS 串行下来 40s+，任何预算都可能被吃穿；旧做法（超时 raise
+    #   ConfigEntryNotReady）的后果是集成永远停在 setup_retry、一个实体都不建。
+    #   现在改为：setup 立刻往下走把实体建出来，取数交给后台任务，
+    #   数据到了 coordinator 会自动通知实体刷新。云端再慢也只影响"值何时到位"，
+    #   不影响"集成能不能加载"。
+    entry.async_create_background_task(
+        hass,
+        _async_initial_refresh(coordinator),
+        f"{DOMAIN} 首次取数",
+    )
+
     # ★ 2026-10-11：加载任务条件/动作字典（读本地 → 立即可用；后台按新鲜度刷新）。
     #   放在 first_refresh 之后：此时 hass/lifecycle 就绪，且不阻塞集成加载
     #   （字典缺失只影响「新建任务」表单，不影响已有任务的展示与开关）。
-    await coordinator.async_load_task_dict()
+    # ★ v1.8.7：**网络刷新挪到后台任务** —— 首启动没有本地缓存时它是真联网的，
+    #   旧实现挂在 setup 路径上，等于又给启动加了一次最长 20s 的等待。
+    await _bounded(
+        coordinator.async_load_task_dict(allow_network=False),
+        _SETUP_LOCAL_TIMEOUT, "任务字典本地缓存读取")
     # ★ 任务字典视图：卡片只能访问 hass（拿不到 coordinator）→ 必须经 REST。
     #   放在这里是因为需要 coordinator 已存在（注册时代码才拿得到它）。
     try:
@@ -622,32 +725,60 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # ★ 账号角色（vehicle_role.REL_*）：失败时为 0（None），按车主处理
     _rel: int = 0
     if li_api is not None:
+        # ★ v1.8.7：本段全部是【可选】探测（缺了只是少几个实体/少几个可见项）。
+        #   每一项都套 _bounded 预算，超时只降级 —— 绝不把集成加载挂住。
         try:
             from .features import detect_features, read_vehicle_config
             from .vehicle_ability import get_ability
 
             # ★ 2026-09-26：先拿车型能力表（读 APK 内置 JSON，与 App 一致）
             #   各平台用它决定"生成哪些实体"（如 L8/L9 的三排座椅）
-            ability = await hass.async_add_executor_job(get_ability, li_api)
+            ability = await _bounded(
+                hass.async_add_executor_job(get_ability, li_api),
+                _SETUP_LOCAL_TIMEOUT, "车型能力表读取")
             # ★ 预热名称表（在 executor 里，避免事件循环读文件告警）
             from .vehicle_ability import preload_names
-            await hass.async_add_executor_job(preload_names)
+            await _bounded(hass.async_add_executor_job(preload_names),
+                           _SETUP_LOCAL_TIMEOUT, "名称表预热")
 
             # ★ 2026-09-26：车辆显示名（服务端 vehicleNickname / spu）
             #   在 executor 里取一次，缓存到 coordinator.data，
             #   各平台的 build_device_info 直接读缓存（零网络、不阻塞事件循环）
             #    ★ 传本 entry 的 VIN（多车账号必须按 VIN 匹配，不能盲取第一辆）
             from .device import vehicle_names as _veh_names
-            _names = await hass.async_add_executor_job(
-                _veh_names, li_api, ability, None,
-                entry.data.get(CONF_VIN) or "")
+            _names = await _bounded(
+                hass.async_add_executor_job(
+                    _veh_names, li_api, ability, None,
+                    entry.data.get(CONF_VIN) or ""),
+                _SETUP_PROBE_TIMEOUT, "车辆显示名获取")
             if coordinator.data is None:
                 coordinator.data = {}
-            coordinator.data["vehicle_name_info"] = _names
-            _LOGGER.info("车辆显示名: %s (%s)", _names.get("zh"), _names.get("en"))
-            features = await hass.async_add_executor_job(detect_features, li_api)
-            vehicle_config = await hass.async_add_executor_job(
-                read_vehicle_config, li_api)
+            if _names:
+                coordinator.data["vehicle_name_info"] = _names
+                _LOGGER.info("车辆显示名: %s (%s)",
+                             _names.get("zh"), _names.get("en"))
+            else:
+                _LOGGER.warning("车辆显示名未取到（沿用设备默认名，不影响功能）")
+
+            _feat = await _bounded(
+                hass.async_add_executor_job(detect_features, li_api),
+                _SETUP_PROBE_TIMEOUT, "VSS 功能探测")
+            if _feat:
+                features = _feat
+            elif ability is not None and getattr(ability, "available", False):
+                # ★ v1.8.7：探测超时/失败 → 回退【本地车型能力表】，
+                #   免得一次网络抖动就让整套功能实体消失（宁少不空）。
+                try:
+                    from .features import _ability_to_features
+                    features = _ability_to_features(ability)
+                    _LOGGER.info("功能探测未完成 → 回退车型能力表（%d 项）",
+                                 len(features))
+                except Exception as _aerr:  # noqa: BLE001
+                    _LOGGER.debug("能力表转功能表失败: %s", _aerr)
+
+            vehicle_config = await _bounded(
+                hass.async_add_executor_job(read_vehicle_config, li_api),
+                _SETUP_PROBE_TIMEOUT, "车辆配置读取") or {}
             _LOGGER.info(
                 "车型功能: 支持=%s",
                 [k for k, v in features.items() if v] or "（探测失败）")
@@ -665,14 +796,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 from .vehicle_role import current_vehicle as _cv
                 _cd = getattr(getattr(hass, "config", None), "path", "")
                 _cd = _cd() if callable(_cd) else (_cd or "")
-                _veh = await hass.async_add_executor_job(
-                    lambda: _cv(li_api, _cd))
-                _rel = relation_of(_veh)
-                _LOGGER.info(
-                    "账号角色: %s (%s) — vehicleType=%s roleId=%s",
-                    relation_label(_veh), relation_name(_veh),
-                    (_veh or {}).get("vehicleType"),
-                    (_veh or {}).get("vehicleRoleId"))
+                _veh = await _bounded(
+                    hass.async_add_executor_job(lambda: _cv(li_api, _cd)),
+                    _SETUP_PROBE_TIMEOUT, "账号角色探测")
+                if _veh:
+                    _rel = relation_of(_veh)
+                    _LOGGER.info(
+                        "账号角色: %s (%s) — vehicleType=%s roleId=%s",
+                        relation_label(_veh), relation_name(_veh),
+                        (_veh or {}).get("vehicleType"),
+                        (_veh or {}).get("vehicleRoleId"))
+                else:
+                    _LOGGER.debug("账号角色未取到（按车主处理）")
             except Exception as err:  # noqa: BLE001
                 _LOGGER.debug("账号角色探测失败（按车主处理）: %s", err)
             if ability is not None and getattr(ability, "available", False):
@@ -709,7 +844,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # ★ 注册首次登录辅助页面（让用户自己过滑动验证）
     try:
         from .auth_web import async_register_login_views
-        await async_register_login_views(hass)
+        await _bounded(async_register_login_views(hass),
+                       _SETUP_LOCAL_TIMEOUT, "注册登录辅助页面")
     except Exception as err:  # noqa: BLE001
         _LOGGER.warning("注册登录辅助页面失败: %s", err)
 
@@ -718,7 +854,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         vin, len((coordinator.data or {}).get("vss") or {}),
     )
 
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # ★ v1.8.7：平台（实体）构建也套总预算。正常情况下这里是纯 CPU（各平台
+    #   build 实体、不联网），但万一某平台内部意外阻塞，同样不能让 bootstrap 干等。
+    try:
+        await asyncio.wait_for(
+            hass.config_entries.async_forward_entry_setups(entry, PLATFORMS),
+            timeout=_SETUP_FORWARD_TIMEOUT,
+        )
+    except asyncio.TimeoutError as err:
+        # 已加载的半个平台先撤掉，别留一套半残实体
+        try:
+            await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("回滚已加载平台失败（忽略）", exc_info=True)
+        raise ConfigEntryNotReady(
+            f"实体平台构建超过 {_SETUP_FORWARD_TIMEOUT:.0f}s，已回滚并交由后台重试"
+        ) from err
+
+    # ★ v1.8.7：只有真正 setup 成功才起「任务字典后台刷新」，
+    #   避免 not-ready 的 entry 反复重试时堆积后台任务。
+    entry.async_create_background_task(
+        hass,
+        _async_task_dict_bg(hass, coordinator),
+        f"{DOMAIN} 任务字典后台刷新",
+    )
     return True
 
 

@@ -4,6 +4,77 @@
 
 ---
 
+## [1.8.9] — 2027-01-01
+
+> 修复：setup 不再等任何网络调用，彻底解决「启用后 HA 启动卡住、全屋自动化全部失效」。
+
+### 修复
+
+- **启用集成后 HA 启动被挂住（治本）**：1.8.7 的 `wait_for(30s)` 仍然在 setup 路径上等一次
+  真实取数；1.8.8 的 150s 宽限期只削掉了第二、三轮的慢块，首轮「充电累计 / 本月里程 /
+  本月充电量 / 任务大师」四个云端慢接口串行叠加后仍然超过 45s —— 实测连续三次
+  `首次取数超过 45s 未完成`，entry 停在 `setup_retry`、实体 0 个。
+
+  1.8.9 把 `async_config_entry_first_refresh()` 整段换成
+  `entry.async_create_background_task(hass, _async_initial_refresh(coordinator), ...)`：
+  `async_setup_entry` 立即返回 `loaded`，取数完全在后台跑（上限 90s，超时只 warning，
+  不抛 `ConfigEntryNotReady`）。因为 `async_refresh()` 会整体替换 `coordinator.data`，
+  `_async_initial_refresh` 在 `finally` 里把 setup 阶段写入的 `vehicle_name_info` 等
+  附加字段 `setdefault` 回 data，避免被覆盖丢失。
+  安全前提已逐条核对：所有平台实体取值都是 `(self.coordinator.data or {})`，
+  `async_setup_entry` 也有 `if coordinator.data is None: coordinator.data = {}` 兜底，
+  故「先建实体、后拿数据」不会出现 KeyError。
+
+### 实测
+
+启用后重启：+59s 起 entry 稳定 `loaded`，203 个实体上线（有值 149 / unknown 23 /
+unavailable 31，后两者为诊断类与云端未开放的信号）；bootstrap 阻塞类日志 0 条；
+自动化 55 个 on 44 持续触发。
+
+> 注：1.8.0–1.8.6 为前端 / 地图改版阶段，条目未写入本文件，自本节起恢复记录。
+
+---
+
+## [1.8.8] — 2027-01-01
+
+> 修复：首轮取数被 4 个云端慢接口串行拖死（1.8.9 的前置步骤，未根治）。
+
+### 修复
+
+- **启动宽限期**：`coordinator.__init__` 记录 `self._created_ts = time.time()`、
+  新增 `self._startup_grace = 150.0`；`_async_update_data` 开头算出 `_warm`，
+  宽限期内跳过三个慢块 —— 充电累计（24h 刷新）、本月里程（1h）、任务大师
+  （`elif _warm and ...`），让首轮只拉基础状态。
+- `_SETUP_FIRST_REFRESH_TIMEOUT` 由 30s 提到 45s，并在超时时打 warning 便于定位。
+
+### 已知
+
+- 宽限期只对第二、三轮生效，首轮仍在 setup 路径上，故本条只是缓解，见 1.8.9。
+
+---
+
+## [1.8.7] — 2027-01-01
+
+> 修复：setup 阶段的所有网络调用加上总预算与降级，任一处变慢不再无限期挂住启动。
+
+### 修复
+
+- 新增 4 个预算常量与 `_bounded(awaitable, timeout, label)` 降级包装器。
+- `async_setup_entry` 里首次取数套 `asyncio.wait_for`，超时 `raise ConfigEntryNotReady`
+  —— 让 HA 立刻让出 bootstrap 并安排重试，而不是一直等这个集成。
+- 6 处可选探测（车型能力 / 车辆显示名 / 功能探测 / 车辆配置 / 账号角色 等）全部套
+  `_bounded`，超时只降级到本地能力表，不向上抛异常。
+- 任务字典的联网刷新从 setup 路径挪到 `entry.async_create_background_task`；
+  `coordinator.py` 新增 `async_load_task_dict(*, allow_network=True)` 与
+  `async_refresh_task_dict_if_stale()`，本地缓存仍同步读，UI 立即可用。
+
+### 验证
+
+首次启用重启：Waiting=0、自动化恢复；但 entry 停在 `setup_retry`、实体 0 个 ——
+暴露了「首轮必然串行拉 4~6 个 20s 上限云端请求」这一层，才有 1.8.8 / 1.8.9。
+
+---
+
 ## [1.7.2] — 2026-12-05
 
 > 修复：空调温度属性迁移保持旧版 HA 兼容。

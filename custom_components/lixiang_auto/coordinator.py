@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import timedelta
 
 from homeassistant.core import HomeAssistant
@@ -149,6 +150,13 @@ class LiCarCoordinator(DataUpdateCoordinator[dict]):
             always_update=False,
         )
         self._entry = entry
+        # ★ 1.8.8：启动宽限期。首轮（含 HA 重启后头 STARTUP_GRACE 秒）跳过
+        #   充电累计 / 本月里程 / 任务大师 这 3 组低频 HTTP 块——它们首轮必拉，
+        #   每个都可能撞上云端 20s 读超时，串行叠加后足以把 setup 预算吃穿，
+        #   导致 ConfigEntryNotReady → 集成永远停在 setup_retry。
+        #   宽限期过后自动补拉，功能与数据都不受影响。
+        self._created_ts = time.time()
+        self._startup_grace = 150.0
         self.client = client
         self.li_api = li_api
         self.vehicles: list[dict] = []
@@ -426,8 +434,13 @@ class LiCarCoordinator(DataUpdateCoordinator[dict]):
         """最近一次拉取失败原因（成功或用缓存时为空）。"""
         return self._task_dict_error
 
-    async def async_load_task_dict(self) -> None:
-        """启动时调用：先读本地（UI 立即可用），再按新鲜度后台刷新。"""
+    async def async_load_task_dict(self, *, allow_network: bool = True) -> None:
+        """启动时调用：先读本地（UI 立即可用），再按新鲜度后台刷新。
+
+        ★ v1.8.7：新增 `allow_network`。`async_setup_entry` 只允许读本地缓存
+          （allow_network=False），联网刷新交给 entry 的后台任务
+          （`async_refresh_task_dict_if_stale`）—— setup 阶段绝不等网络。
+        """
         from . import task_dict as _td
 
         config_dir = _config_dir(self.hass)
@@ -438,9 +451,30 @@ class LiCarCoordinator(DataUpdateCoordinator[dict]):
             self._task_dict = cached
         if not config_dir:
             return
+        if not allow_network:
+            if self._task_dict is None:
+                _LOGGER.info("任务字典暂无本地缓存，联网刷新已交给后台任务")
+            return
         # 无缓存或已过期 → 立即拉一次（首启动没有本地数据，UI 需要它）
         if cached is None or _td.is_stale(cached):
             await self.async_refresh_task_dict()
+
+    async def async_refresh_task_dict_if_stale(self) -> None:
+        """（后台任务）重新确认本地缓存是否过期，过期/缺失才联网补拉。
+
+        ★ v1.8.7：从 setup 路径剥离出来。只影响「新建任务」表单的下拉内容，
+          与实体、开关、已有任务完全无关，因此失败/超时都可以直接放弃。
+        """
+        from . import task_dict as _td
+
+        config_dir = _config_dir(self.hass)
+        if not config_dir:
+            return
+        cached = await self.hass.async_add_executor_job(_td.load, config_dir)
+        if cached is None or _td.is_stale(cached):
+            await self.async_refresh_task_dict()
+        elif self._task_dict is None:
+            self._task_dict = cached
 
     async def async_refresh_task_dict(self) -> bool:
         """拉取字典并落盘。**失败不清空已有缓存**（服务端临时不可用不该让 UI 空掉）。"""
@@ -506,6 +540,10 @@ class LiCarCoordinator(DataUpdateCoordinator[dict]):
           ③ 在线 → 完整轮询
           ④ 离线→在线切换 → 立即补取（本函数天然满足）
         """
+        # ★ 1.8.8：启动宽限开关（见 __init__ 中的说明）
+        import time as _tw
+        _warm = (_tw.time() - getattr(self, "_created_ts", 0.0)) > self._startup_grace
+
         # ★ 2026-10-02：充电累计量（低频 24h）→ HA 能源面板
         #   放在函数开头，确保任何 return 路径都能带上该字段
         _charge_kwh = None
@@ -519,7 +557,7 @@ class LiCarCoordinator(DataUpdateCoordinator[dict]):
             #   与任务大师同一守卫，避免「拒绝 → 10 分钟后重试」反复刷屏
             if not await self._owner_only_skip(_rid2):
                 # ★ 成功 → 24h 后再拉；失败 → 10 分钟后重试（避免一次失败卡 24h）
-                if (_now2 - _last2) > 24 * 3600 or _last2 == 0.0:
+                if _warm and ((_now2 - _last2) > 24 * 3600 or _last2 == 0.0):
                     if self.li_api is not None and hasattr(self.li_api, "get_charge_total_kwh"):
                         _fetched = await self.hass.async_add_executor_job(
                             self.li_api.get_charge_total_kwh)
@@ -542,7 +580,7 @@ class LiCarCoordinator(DataUpdateCoordinator[dict]):
             _rid3 = self._rid()
             _now3 = _t3.time()
             _last3 = self._month_ts.get(_rid3, 0.0)
-            if (_now3 - _last3) > 3600 or _last3 == 0.0:
+            if _warm and ((_now3 - _last3) > 3600 or _last3 == 0.0):
                 _mc = self._month_cache.get(_rid3) or {}
                 _api3 = self.li_api
                 if _api3 is not None and hasattr(_api3, "get_travel_current_month_km"):
@@ -607,7 +645,7 @@ class LiCarCoordinator(DataUpdateCoordinator[dict]):
             #   不跳过的话会「服务端拒绝 → 60s 重试」无限循环刷屏，用户无法解决
             if await self._owner_only_skip(_rid5):
                 _tasks = self._task_cache.get(_rid5) or []
-            elif (self._task_permanent.get(_rid5)   # ★ 2026-10-18 永久失败不再重试
+            elif _warm and (self._task_permanent.get(_rid5)   # ★ 2026-10-18 永久失败不再重试
                   or (_now5 - _last5) > TASK_POLL_INTERVAL_SECONDS
                   or _last5 == 0.0):
                 _api5 = self.li_api

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -198,6 +199,210 @@ _SETUP_FIRST_REFRESH_TIMEOUT = 45.0   # 首次取数总预算（决定本 entry 
 _SETUP_PROBE_TIMEOUT = 12.0           # 单项联网探测预算
 _SETUP_LOCAL_TIMEOUT = 15.0           # 本地文件 / 注册表类预算
 _SETUP_FORWARD_TIMEOUT = 60.0         # 实体平台构建总预算
+# ★ v1.8.10：后台补写缓存的启动延迟 —— 避开 setup/首轮取数高峰，
+#   让「启动 → 自动化恢复」先走完，再开始联网探测。
+_SETUP_BG_DELAY = 30.0
+#: 后台探测的重试轮次（每轮开始前的等待秒数）。
+#: 实测云端 id.lixiang.com 会整段读超时，单轮常常全空 → 必须多轮。
+_SETUP_PROBE_ROUNDS = (30.0, _SETUP_BG_DELAY * 5, _SETUP_BG_DELAY * 14)
+
+
+def _config_dir(hass) -> str:
+    """取 HA 的配置目录（/config），失败时返回空串。"""
+    try:
+        _cd = getattr(getattr(hass, "config", None), "path", "")
+        return _cd() if callable(_cd) else (_cd or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+# ============================================================================
+# ★ v1.8.10：启动缓存（setup cache）
+#
+#   背景：1.8.9 的 setup 路径上仍有三段**联网**探测，各自套 12s 硬超时 ——
+#         ① 车辆显示名（saos / vehicleNickname）
+#         ② VSS 功能探测（vss:get-batch，实测常读超时）
+#         ③ 车辆配置（Vehicle.Information.ConfigCode）
+#         热启动时上一轮结果明明还在，却每次重启都白等一遍，日志里留下
+#         「超时（>12s）」告警。
+#   做法：把这三项 + modelId 落盘；setup 只读本地文件（毫秒级）立即返回，
+#         联网探测交给后台任务 `_async_setup_probe_bg` 异步补写。
+#   文件：<config>/lixiang_auto_setup_cache_<vin>.json
+#         写采用「临时文件 + os.replace」原子替换，避免被强杀时留半截 JSON。
+# ============================================================================
+_SETUP_CACHE_VERSION = 1
+_SETUP_CACHE_PREFIX = "lixiang_auto_setup_cache_"
+#: 缓存永不因过期而拒用（车型/显示名/功能表变化极慢）；仅记录年龄供排查。
+_SETUP_CACHE_STALE_DAYS = 30.0
+
+
+def _setup_cache_path(config_dir: str, vin: str):
+    """缓存文件路径；config_dir 为空时抛 ValueError（调用方兜住）。"""
+    from pathlib import Path
+
+    if not config_dir:
+        raise ValueError("config_dir 为空（无法定位启动缓存）")
+    _tok = "".join(ch for ch in str(vin or "") if ch.isalnum() or ch in "-_") or "unknown"
+    return Path(config_dir) / f"{_SETUP_CACHE_PREFIX}{_tok}.json"
+
+
+def _now_ts() -> float:
+    """当前时间戳。
+
+    ★ 必须用函数内的绝对导入：本包内有 ``lixiang_auto/time.py``，任何子模块
+      ``from . import time`` 都会把包属性 ``time`` 覆盖成那个子模块，于是模块级
+      ``time.time()`` 会报 ``module ... has no attribute 'time'``（实测踩过）。
+    """
+    from time import time as _t
+    return _t()
+
+
+def _load_setup_cache(config_dir: str, vin: str) -> dict:
+    """（executor）读启动缓存；任何异常都返回 {}，绝不抛。"""
+    import json
+
+    try:
+        path = _setup_cache_path(config_dir, vin)
+        if not path.is_file():
+            return {}
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict) or raw.get("version") != _SETUP_CACHE_VERSION:
+            _LOGGER.debug("启动缓存缺失或版本不符（%s），按冷启动处理",
+                          path.name if path else "?")
+            return {}
+        _age = (_now_ts() - float(raw.get("saved_at") or 0.0)) / 86400.0
+        _LOGGER.debug(
+            "启动缓存命中: %s（%.1f 天前写入；显示名=%s 功能项=%d 配置项=%d modelId=%s）",
+            path.name, _age,
+            "有" if raw.get("vehicle_name_info") else "无",
+            len(raw.get("features") or {}), len(raw.get("vehicle_config") or {}),
+            raw.get("model_id") or "无")
+        if _age > _SETUP_CACHE_STALE_DAYS:
+            _LOGGER.info("启动缓存已 %.0f 天未更新 —— 本次仍先用它，由后台任务刷新",
+                         _age)
+        return raw
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("启动缓存读取失败（按冷启动处理）: %s", err)
+        return {}
+
+
+def _save_setup_cache(config_dir: str, vin: str, patch: dict) -> dict:
+    """（executor）把 patch 合并进缓存并原子落盘；失败返回 {}。"""
+    import json
+    import os
+    import tempfile
+
+    if not patch:
+        return {}
+    try:
+        path = _setup_cache_path(config_dir, vin)
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("启动缓存路径无效: %s", err)
+        return {}
+
+    merged: dict = {}
+    try:
+        if path.is_file():
+            old = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(old, dict) and old.get("version") == _SETUP_CACHE_VERSION:
+                merged.update(old)
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("启动缓存旧内容不可用（将重建）: %s", err)
+
+    merged.update({k: v for k, v in patch.items() if v})
+    merged["version"] = _SETUP_CACHE_VERSION
+    merged["vin"] = vin or merged.get("vin") or ""
+    merged["saved_at"] = _now_ts()
+
+    _tmp = None
+    try:
+        fd, _tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp",
+                                    dir=str(path.parent))
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(merged, fh, ensure_ascii=False, indent=1)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(_tmp, path)
+        _tmp = None
+        return merged
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("启动缓存写入失败: %s", err)
+        return {}
+    finally:
+        if _tmp:
+            try:
+                os.unlink(_tmp)
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _derive_from_vehicle_cache(config_dir: str):
+    """（executor）从车信息本地缓存派生 (显示名, modelId) —— 纯本地、零网络。
+
+    实测 ``/config/lixiang_vehicle_info.json``（vehicle_role 落的）就带
+    modelId / modelName / vehicleInfo.vehicleNickname / plateNumber。
+    这比云端 ``get_vehicles()`` 靠得住：后者走 saos_vehicle audience，
+    实测常年 20s 读超时，而且每取一次都可能顶掉用户手机 App 的登录。
+
+    返回值：(names_dict 或 {}, modelId 或 None)
+    """
+    try:
+        import os
+
+        from .vehicle_role import cache_path as _vr_path
+        from .vehicle_role import load_cached_vehicle
+        _p = _vr_path(config_dir)
+        _exists = bool(_p) and os.path.isfile(_p)
+        v = load_cached_vehicle(config_dir)
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.warning("读车信息缓存失败（忽略）: %s", err)
+        return {}, None
+    _LOGGER.info("车信息缓存: dir=%s exists=%s keys=%s",
+                 config_dir or "(空)", _exists,
+                 list(v) if isinstance(v, dict) else type(v).__name__)
+    if not isinstance(v, dict) or not v:
+        return {}, None
+
+    info = v.get("vehicleInfo") or {}
+    mid = v.get("modelId") or info.get("modelId") or None
+    zh = str(info.get("spu") or v.get("modelName")
+             or info.get("carSeries") or v.get("seriesName") or "").strip()
+    nick = str(info.get("vehicleNickname") or "").strip()
+    plate = str(info.get("plateNumber") or "").strip()
+    if not (zh or nick):
+        return {}, mid
+    names = {
+        "zh": zh or nick,
+        "en": "",
+        "model": zh or nick,
+        "spu": str(info.get("spu") or zh),
+        "plate": plate,
+        "nickname": nick,
+        "same_model": False,
+        "raw_model": str(v.get("modelName") or "").strip(),
+    }
+    return names, mid
+
+
+def _merge_features(local: dict, probed: dict) -> dict:
+    """合并「本地能力表推导」与「VSS 实测」的功能表 —— ★ 能力表优先。
+
+    实测踩坑：VSS 接口常因 token/权限失败整体返回 false（HTTP 401），若直接
+    采信并写盘，会把能力表推出的 True 全抹掉 —— 下一次热启动就打出
+    「车型功能（本地缓存）: 支持=（无）」，功能实体被迫全部保守保留。
+
+    规则：
+      · probed 为 True → 采纳（实测有信号，比能力表更具体）；
+      · probed 为 False，但能力表说支持 → 保持 True（能力表是官方 APK 数据）；
+      · probed 为 False 且能力表没有该键 → 记 False（新增的探测结论）。
+    """
+    out = {k: bool(v) for k, v in (local or {}).items()}
+    for k, v in (probed or {}).items():
+        if v:
+            out[k] = True
+        elif k not in out:
+            out[k] = False
+    return out
 
 
 async def _bounded(awaitable, timeout: float, label: str):
@@ -223,6 +428,15 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
       就可能需要访问 /lixiang-login（首次登录场景）。
     """
     hass.data.setdefault(DOMAIN, {})
+    # ★ v1.8.10：manifest 版本号在 executor 里预读一次
+    #   （资产版本号视图只读内存，不再在事件循环里同步 read_text）
+    global _MANIFEST_VERSION_CACHE
+    if not _MANIFEST_VERSION_CACHE:
+        try:
+            _MANIFEST_VERSION_CACHE = await hass.async_add_executor_job(
+                _read_manifest_version)
+        except Exception:  # noqa: BLE001
+            _MANIFEST_VERSION_CACHE = "0"
     try:
         from .auth_web import async_register_login_views
         await async_register_login_views(hass)
@@ -234,8 +448,11 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 _SERVER_PATCH = "s2"   # ★ 2026-12-16 本地补丁标记（sensor.py recorder 瘦身）；前端右上角徽标会显示，用于核对替换是否生效
 
 
-def _integration_version() -> str:
-    """集成版本号（读 manifest.json）—— 给前端资源做 cache-buster。"""
+_MANIFEST_VERSION_CACHE: str = ""
+
+
+def _read_manifest_version() -> str:
+    """（executor 内）读 manifest.json 的 version。"""
     try:
         from pathlib import Path as _P  # noqa: PLC0415
 
@@ -245,6 +462,16 @@ def _integration_version() -> str:
         return str(m.get("version") or "0")
     except Exception:  # noqa: BLE001
         return "0"
+
+
+def _integration_version() -> str:
+    """集成版本号 —— 给前端资源做 cache-buster。
+
+    ★ v1.8.10：manifest.json 改由 async_setup 用 executor 预热到模块变量。
+      旧实现在这里同步 read_text（每次请求资产版本号都读盘），
+      HA 会记 "Detected blocking call to open" 的健康告警。
+    """
+    return _MANIFEST_VERSION_CACHE or "0"
 
 
 class LiXiangAssetVersionView(HomeAssistantView):
@@ -486,6 +713,133 @@ async def _async_task_dict_bg(hass: HomeAssistant, coordinator) -> None:
         raise
     except Exception as err:  # noqa: BLE001
         _LOGGER.debug("任务字典后台刷新失败: %s", err)
+
+
+def _probe_names_and_model(li_api, ability, vin: str):
+    """（executor 内）一次取显示名 + modelId，供后台补写缓存。
+
+    modelId 单独取的意义：有了它，下次启动 ``get_ability`` 就纯读本地 JSON，
+    不再为拿 modelId 而调 get_vehicles（既省一次联网，也少一次顶掉手机 App 的风险）。
+    """
+    names: dict = {}
+    mid = None
+    try:
+        from .device import vehicle_names as _vn
+        names = _vn(li_api, ability, None, vin) or {}
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("后台：显示名获取失败: %s", err)
+    try:
+        _want = (vin or "").strip().upper()
+        for _c in (li_api.get_vehicles() or []):
+            if _want and (_c.get("vin") or "").upper() != _want:
+                continue
+            if _c.get("modelId"):
+                mid = _c.get("modelId")
+                break
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("后台：modelId 获取失败: %s", err)
+    return names, mid
+
+
+async def _one_probe_round(hass: HomeAssistant, coordinator, li_api, ability,
+                           features_now: dict, vin: str) -> dict:
+    """（后台）跑一轮联网探测，返回需要补写的字段（可能只含一部分）。"""
+    _vin = vin
+    patch: dict = {}
+
+    # ① 显示名 + modelId（一次 executor 调用，两个网络请求）
+    try:
+        _names, _mid = await hass.async_add_executor_job(
+            _probe_names_and_model, li_api, ability, _vin)
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("后台探测：显示名/modelId 失败: %s", err)
+        _names, _mid = {}, None
+    if _names and _names.get("zh"):
+        patch["vehicle_name_info"] = _names
+        if isinstance(coordinator.data, dict):
+            coordinator.data["vehicle_name_info"] = _names
+    if _mid:
+        patch["model_id"] = _mid
+
+    # ② 功能表（VSS 探测，最慢的一项；失败就算了，缓存里的旧值继续用）
+    try:
+        from .features import detect_features
+        _feat = await hass.async_add_executor_job(detect_features, li_api)
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("后台探测：功能表失败: %s", err)
+        _feat = None
+    if _feat:
+        # ★ 能力表优先合并：VSS 全 false（401）时不能把能力表的 True 写没了
+        _merged = _merge_features(features_now or {}, _feat)
+        patch["features"] = _merged
+        _diff = {k: v for k, v in _merged.items()
+                 if (features_now or {}).get(k) != v}
+        if _diff:
+            _LOGGER.info("后台功能探测补充/修订（下次重启生效）: %s", _diff)
+
+    # ③ 车辆配置（仅诊断导出用）
+    try:
+        from .features import read_vehicle_config
+        _vcfg = await hass.async_add_executor_job(read_vehicle_config, li_api)
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("后台探测：车辆配置失败: %s", err)
+        _vcfg = None
+    if _vcfg:
+        patch["vehicle_config"] = _vcfg
+
+    return patch
+
+
+async def _async_setup_probe_bg(hass: HomeAssistant, coordinator, li_api, entry,
+                                ability, features_now: dict) -> None:
+    """（后台）启动探测 + 缓存补写 ★ v1.8.10（多轮重试）。
+
+    这是 1.8.9 里挂在 setup 路径上的三段联网探测（显示名 / VSS 功能表 /
+    车辆配置）的新家：启动时绝不等待它们，跑完只做两件事 ——
+      ① 补写 setup 缓存，让【下一次重启】真正零等待；
+      ② 更新本次运行里能动态生效的字段（coordinator.data["vehicle_name_info"]）。
+    功能表只写缓存、不改本次实体集合（实体在平台 setup 时已按启动值建好）。
+
+    ★ 为什么必须多轮：实测云端 id.lixiang.com 会连续整段读超时（单请求 20s），
+      只跑一轮往往三个请求全空 → 缓存建不起来 → 下次启动又只能保守兜底。
+    """
+    if li_api is None:
+        return
+    _vin = (entry.data or {}).get(CONF_VIN) or ""
+    _cfgdir = _config_dir(hass)
+    _want = {"vehicle_name_info", "features", "model_id"}
+
+    for _i, _delay in enumerate(_SETUP_PROBE_ROUNDS, 1):
+        try:
+            await asyncio.sleep(_delay)
+        except asyncio.CancelledError:
+            return
+        try:
+            patch = await _one_probe_round(
+                hass, coordinator, li_api, ability, features_now, _vin)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("后台探测第 %d 轮异常: %s", _i, err)
+            patch = {}
+
+        if patch:
+            try:
+                saved = await hass.async_add_executor_job(
+                    _save_setup_cache, _cfgdir, _vin, patch)
+            except Exception as err:  # noqa: BLE001
+                saved = {}
+                _LOGGER.debug("启动缓存补写失败: %s", err)
+            if saved:
+                _LOGGER.info("启动缓存已补写（第 %d 轮，下次重启零等待）: %s",
+                             _i, ", ".join(sorted(patch)))
+
+        _missing = _want - set(patch or {})
+        if not _missing:
+            return
+        _LOGGER.info("启动缓存还缺 %s —— 第 %d 轮已过，稍后重试",
+                     sorted(_missing), _i)
+
+    _LOGGER.info("启动探测 %d 轮未凑齐（云端长期不可用？）—— 下次启动仍走保守兜底",
+                 len(_SETUP_PROBE_ROUNDS))
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -731,57 +1085,116 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             from .features import detect_features, read_vehicle_config
             from .vehicle_ability import get_ability
 
-            # ★ 2026-09-26：先拿车型能力表（读 APK 内置 JSON，与 App 一致）
-            #   各平台用它决定"生成哪些实体"（如 L8/L9 的三排座椅）
+            # ★ v1.8.10：第一步读【启动缓存】（本地 JSON，executor 内读盘，毫秒级）
+            #   热启动需要的全部信息都从这里取 —— 不联网、不等待。
+            #   缓存由后台任务 _async_setup_probe_bg 异步补写（见本文件末尾）。
+            from .device import vehicle_names as _veh_names
+            from .vehicle_ability import preload_names
+
+            _vin = entry.data.get(CONF_VIN) or ""
+            _cfgdir = _config_dir(hass)
+            _cache = await _bounded(
+                hass.async_add_executor_job(_load_setup_cache, _cfgdir, _vin),
+                _SETUP_LOCAL_TIMEOUT, "启动缓存读取") or {}
+            _mid = _cache.get("model_id") or None
+            _cached_names = _cache.get("vehicle_name_info") or None
+            _cached_feat = _cache.get("features") or None
+            # 缓存是否已建立（仅用于日志措辞；不再决定要不要联网 —— 见下）
+            _has_cache = bool(_cached_names or _cached_feat)
+
+            # ★ v1.8.10：缓存缺 modelId / 显示名时，先从【车信息本地缓存】派生。
+            #   纯本地读盘，实测该文件自带 modelId 与昵称 —— 不必等云端
+            #   get_vehicles（它正是 12s 超时告警的常客）。派生值随即写进启动
+            #   缓存，下次启动连这一步都省了。
+            _derived: dict = {}
+            if not (_mid and _cached_names):
+                _role_names, _role_mid = await _bounded(
+                    hass.async_add_executor_job(
+                        _derive_from_vehicle_cache, _cfgdir),
+                    _SETUP_LOCAL_TIMEOUT, "车信息本地缓存派生") or ({}, None)
+                if not _mid and _role_mid:
+                    _mid = _role_mid
+                    _derived["model_id"] = _mid
+                if not _cached_names and _role_names:
+                    _cached_names = _role_names
+                    _derived["vehicle_name_info"] = _role_names
+
+            # ★ 2026-09-26：车型能力表（APK 内置 JSON，与 App 一致）
+            #   ★ v1.8.10：一律不传 li_api —— get_ability 拿不到 modelId 时
+            #     会去调 get_vehicles（实测常读超时 12s），这正是要消灭的等待。
+            #     modelId 只能来自启动缓存；缓存里没有就先用「无能力表」形态，
+            #     由后台任务补写（此时 features/requires 全部保守保留）。
             ability = await _bounded(
-                hass.async_add_executor_job(get_ability, li_api),
+                hass.async_add_executor_job(get_ability, None, _mid),
                 _SETUP_LOCAL_TIMEOUT, "车型能力表读取")
             # ★ 预热名称表（在 executor 里，避免事件循环读文件告警）
-            from .vehicle_ability import preload_names
             await _bounded(hass.async_add_executor_job(preload_names),
                            _SETUP_LOCAL_TIMEOUT, "名称表预热")
 
             # ★ 2026-09-26：车辆显示名（服务端 vehicleNickname / spu）
-            #   在 executor 里取一次，缓存到 coordinator.data，
-            #   各平台的 build_device_info 直接读缓存（零网络、不阻塞事件循环）
-            #    ★ 传本 entry 的 VIN（多车账号必须按 VIN 匹配，不能盲取第一辆）
-            from .device import vehicle_names as _veh_names
-            _names = await _bounded(
-                hass.async_add_executor_job(
-                    _veh_names, li_api, ability, None,
-                    entry.data.get(CONF_VIN) or ""),
-                _SETUP_PROBE_TIMEOUT, "车辆显示名获取")
+            #   各平台 build_device_info 直接读 coordinator.data 的缓存
+            #   ★ v1.8.10：只读缓存；缓存没有就用能力表 desc 兜底（零网络）。
+            #     真实昵称由后台任务取回并补写，下次重启即生效。
+            if _cached_names and _cached_names.get("zh"):
+                _names, _names_src = _cached_names, "本地缓存"
+            else:
+                _names = await _bounded(
+                    hass.async_add_executor_job(
+                        _veh_names, None, ability, None, _vin),
+                    _SETUP_LOCAL_TIMEOUT, "车辆显示名（能力表兜底）")
+                _names_src = "能力表兜底（后台补写中）"
             if coordinator.data is None:
                 coordinator.data = {}
             if _names:
                 coordinator.data["vehicle_name_info"] = _names
-                _LOGGER.info("车辆显示名: %s (%s)",
-                             _names.get("zh"), _names.get("en"))
+                _LOGGER.info("车辆显示名（%s）: %s (%s)",
+                             _names_src, _names.get("zh"), _names.get("en"))
             else:
                 _LOGGER.warning("车辆显示名未取到（沿用设备默认名，不影响功能）")
 
-            _feat = await _bounded(
-                hass.async_add_executor_job(detect_features, li_api),
-                _SETUP_PROBE_TIMEOUT, "VSS 功能探测")
-            if _feat:
-                features = _feat
-            elif ability is not None and getattr(ability, "available", False):
-                # ★ v1.8.7：探测超时/失败 → 回退【本地车型能力表】，
-                #   免得一次网络抖动就让整套功能实体消失（宁少不空）。
+            # ★ v1.8.10：功能表 —— 本地能力表（官方 APK 数据，权威）+ 启动缓存
+            #   （上次的 VSS 实测）。★ 能力表优先：VSS 常因 token/权限失败返回
+            #   全 false，直接采信会把能力表推出的 True 抹掉（实测缓存一度被写成
+            #   全 false，热启动打出「支持=（无）」）。两者都没有时【不做联网
+            #   探测】：features 缺项在 resolve_requirement 里是「保守保留」，
+            #   实体是超集而非缺失，联网探测只会把启动拖慢几十秒。
+            _local_feat: dict = {}
+            if ability is not None and getattr(ability, "available", False):
                 try:
                     from .features import _ability_to_features
-                    features = _ability_to_features(ability)
-                    _LOGGER.info("功能探测未完成 → 回退车型能力表（%d 项）",
-                                 len(features))
+                    _local_feat = _ability_to_features(ability) or {}
                 except Exception as _aerr:  # noqa: BLE001
                     _LOGGER.debug("能力表转功能表失败: %s", _aerr)
+            if _local_feat or _cached_feat:
+                features = _merge_features(_local_feat, _cached_feat or {})
+                _LOGGER.info(
+                    "车型功能（能力表%s缓存）: 支持=%s",
+                    "+" if (_local_feat and _cached_feat) else
+                    ("优先" if _local_feat else "仅"),
+                    [k for k, v in features.items() if v] or "（无）")
+            else:
+                _LOGGER.info("车型功能暂不可知（无缓存、无能力表）→ "
+                             "本次保守保留全部功能实体，后台补写缓存后下次生效")
 
-            vehicle_config = await _bounded(
-                hass.async_add_executor_job(read_vehicle_config, li_api),
-                _SETUP_PROBE_TIMEOUT, "车辆配置读取") or {}
+            # ★ v1.8.10：车辆配置（仅诊断导出用）—— 只读缓存，不联网
+            vehicle_config = _cache.get("vehicle_config") or {}
             _LOGGER.info(
                 "车型功能: 支持=%s",
-                [k for k, v in features.items() if v] or "（探测失败）")
+                [k for k, v in features.items() if v] or "（暂无/待后台探测）")
+
+            # ★ v1.8.10：把本次从本地派生出来的值落盘 —— 启动缓存从此自给自足：
+            #   云端可用与否都不影响下次启动的零等待（VSS 探测结果后台覆盖）。
+            #   ★ 功能表与缓存不一致（例如缓存被 VSS 全 false 污染）时也回写，
+            #     让下一次启动直接拿到正确值。
+            if features and dict(_cached_feat or {}) != features:
+                _derived["features"] = dict(features)
+            if _derived:
+                await _bounded(
+                    hass.async_add_executor_job(
+                        _save_setup_cache, _cfgdir, _vin, _derived),
+                    _SETUP_LOCAL_TIMEOUT, "启动缓存预写")
+                _LOGGER.info("启动缓存已用本地信息预写: %s",
+                             ", ".join(sorted(_derived)))
             # ★ 2026-09-28：账号角色（车主/家人共享/试驾）
             #   复刻 App 的 setupVehicleUserRelation()，见 vehicle_role.py。
             #   用途【仅限展示策略】：带只读标注的实体默认禁用，
@@ -794,10 +1207,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 #   用主 App 凭据换取 → **顶掉用户手机 App**（单设备登录）。
                 #   角色信息仅用于展示策略，不值得每次付出这个代价。
                 from .vehicle_role import current_vehicle as _cv
-                _cd = getattr(getattr(hass, "config", None), "path", "")
-                _cd = _cd() if callable(_cd) else (_cd or "")
                 _veh = await _bounded(
-                    hass.async_add_executor_job(lambda: _cv(li_api, _cd)),
+                    hass.async_add_executor_job(
+                        lambda: _cv(li_api, _cfgdir)),
                     _SETUP_PROBE_TIMEOUT, "账号角色探测")
                 if _veh:
                     _rel = relation_of(_veh)
@@ -877,6 +1289,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass,
         _async_task_dict_bg(hass, coordinator),
         f"{DOMAIN} 任务字典后台刷新",
+    )
+
+    # ★ v1.8.10：启动探测后置 —— 显示名 / 功能表 / 车辆配置 / modelId 都在
+    #   这里联网取得并补写 setup 缓存。本次启动不等它们（零等待），
+    #   跑完只影响【下一次重启】的速度与本次的设备名展示。
+    entry.async_create_background_task(
+        hass,
+        _async_setup_probe_bg(hass, coordinator, li_api, entry, ability, features),
+        f"{DOMAIN} 启动探测补写",
     )
     return True
 

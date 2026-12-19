@@ -69,6 +69,12 @@ _LOGGER = logging.getLogger(LOGGER_NAME)
 #:   30 轮 × 5 分钟 ≈ 2.5 小时 —— 足够避开偶发丢包，又不会让用户等太久。
 ABSENT_POLLS_TO_UNSUPPORTED = 30
 
+#: ★ v1.8.10：VSS 实时信号轮询「连续失败」的退避阶梯（秒）。
+#:   第 1 次失败后 5 分钟不重试，之后 10/15/30 分钟逐级拉长；成功即刻复位。
+#:   意义：云端 VSS 那几十秒的读超时窗口不必每一轮都去撞一遍，
+#:   退避期间沿用上一帧信号（实体保持有值，而不是跳 unavailable）。
+VSS_FAIL_BACKOFF = (300, 600, 900, 1800)
+
 
 def _jitter(seconds: int, ratio: float = 0.1) -> int:
     """给轮询间隔加 ±ratio 随机抖动。
@@ -162,6 +168,11 @@ class LiCarCoordinator(DataUpdateCoordinator[dict]):
         self.vehicles: list[dict] = []
         # ★ 2026-10-11：M 系（理想ONE）没有 VSS 服务 → 实时状态改走 real-time-state
         self._use_realtime_state = False
+        # ★ v1.8.10：VSS 轮询失败退避（连续失败次数 / 冷却到什么时候）
+        #   实测云端 VSS 常有几十秒～几分钟不可用的窗口，按固定节奏死磕会每轮
+        #   打一条「VSS 实时信号轮询失败」把日志刷穿；退避期间沿用上一帧数据。
+        self._vss_fail_streak: int = 0
+        self._vss_next_try: float = 0.0
         # ★ 按 route 分桶（多车支持）—— 单车场景等价于单值
         self._online: dict[str, bool | None] = {}       # route_id → 在线
         self._mid_freq_ts: dict[str, float] = {}        # route_id → 时间戳
@@ -805,23 +816,46 @@ class LiCarCoordinator(DataUpdateCoordinator[dict]):
                 if _p not in _covered:
                     hi_paths.append(_p)
 
+            # ★ v1.8.10：VSS 退避判定 —— 连续失败后的冷却期内不发请求，
+            #   直接沿用上一帧信号（实体保持有值，不跳 unavailable）。
+            _vss_streak = getattr(self, "_vss_fail_streak", 0)
+            _vss_until = getattr(self, "_vss_next_try", 0.0)
+            _vss_cooling = bool(_vss_streak and now < _vss_until)
+
             try:
-                # 高频：每轮都拉
-                try:
-                    vss = await self.hass.async_add_executor_job(
-                        self.li_api.poll, hi_paths
-                    )
-                except Exception as _err_hi:  # noqa: BLE001
-                    if not _offline:
-                        raise
-                    # 离线时高频失败不能把整个 coordinator 打成 UpdateFailed
-                    # （实体全变 unavailable 比"旧值"更糟）→ 沿用上一帧
-                    _prev_kv = (self.data or {}).get("vss") or {}
-                    _prev_path = {_p: _prev_kv[_k] for _k, _p in VSS_PATHS.items()
-                                  if _p and _k in _prev_kv}
-                    _LOGGER.debug("离线且高频拉取失败，沿用上一帧 %d 个信号: %s",
-                                  len(_prev_path), _err_hi)
-                    vss = {"vss": _prev_path}
+                # 高频：每轮都拉（退避窗口内跳过）
+                if _vss_cooling:
+                    _prev_kv0 = (self.data or {}).get("vss") or {}
+                    vss = {
+                        "vss": {_p: _prev_kv0[_k] for _k, _p in VSS_PATHS.items()
+                                if _p and _k in _prev_kv0},
+                        "polled_at": (self.data or {}).get("vss_polled_at"),
+                    }
+                    _LOGGER.debug(
+                        "VSS 退避中（连续失败 %d 次，剩 %d 秒），沿用上一帧 %d 个信号",
+                        _vss_streak, max(0, int(_vss_until - now)), len(vss["vss"]))
+                else:
+                    try:
+                        vss = await self.hass.async_add_executor_job(
+                            self.li_api.poll, hi_paths
+                        )
+                        # 成功 → 退避复位
+                        if _vss_streak:
+                            _LOGGER.info("VSS 实时信号已恢复（此前连续失败 %d 次）",
+                                         _vss_streak)
+                        self._vss_fail_streak = 0
+                        self._vss_next_try = 0.0
+                    except Exception as _err_hi:  # noqa: BLE001
+                        if not _offline:
+                            raise
+                        # 离线时高频失败不能把整个 coordinator 打成 UpdateFailed
+                        # （实体全变 unavailable 比"旧值"更糟）→ 沿用上一帧
+                        _prev_kv = (self.data or {}).get("vss") or {}
+                        _prev_path = {_p: _prev_kv[_k] for _k, _p in VSS_PATHS.items()
+                                      if _p and _k in _prev_kv}
+                        _LOGGER.debug("离线且高频拉取失败，沿用上一帧 %d 个信号: %s",
+                                      len(_prev_path), _err_hi)
+                        vss = {"vss": _prev_path}
                 # 中频：1 小时一次
                 if need_mid and mid_paths:
                     mid_vss = await self.hass.async_add_executor_job(
@@ -962,6 +996,20 @@ class LiCarCoordinator(DataUpdateCoordinator[dict]):
                             break
             except Exception as err:  # noqa: BLE001
                 _fail_if_credential(err)
+                # ★ v1.8.10：失败 → 计入退避阶梯（VSS_FAIL_BACKOFF），
+                #   冷却期内不再请求，日志只在首次失败时 WARNING。
+                self._vss_fail_streak = (getattr(self, "_vss_fail_streak", 0) or 0) + 1
+                _cool = VSS_FAIL_BACKOFF[
+                    min(self._vss_fail_streak, len(VSS_FAIL_BACKOFF)) - 1]
+                self._vss_next_try = now + _cool
+                # ★ 失败帧也带上上一帧信号 —— 旧实现这里 data["vss"] 缺失，
+                #   本轮所有实时实体集体跳 unavailable（比"旧值"更糟）。
+                _prev_vss_err = (self.data or {}).get("vss") or {}
+                if _prev_vss_err:
+                    data.setdefault("vss", dict(_prev_vss_err))
+                    data.setdefault("vss_polled_at",
+                                    (self.data or {}).get("vss_polled_at"))
+                    data.setdefault("unsupported_keys", set(self._unsupported))
                 # ★★★ 2026-10-17（理想 ONE 实车定位出的第 3 个 bug）：
                 #   M 系（platform=='1'，理想ONE/M01）**没有 VSS 服务**，
                 #   `vss:get-batch` 对它恒返 HTTP 503（不是 access_denied）。
@@ -1022,7 +1070,17 @@ class LiCarCoordinator(DataUpdateCoordinator[dict]):
                     self._vss_denied_notified = False
                     # ★ M 系已知没有 VSS（走 real-time-state）→ 不必每分钟告警
                     if not _skip_vss_warn:
-                        _LOGGER.warning("VSS 实时信号轮询失败: %s", err)
+                        # ★ v1.8.10：只报首次失败；连续失败降为 debug（已退避降频）
+                        if self._vss_fail_streak <= 1:
+                            _LOGGER.warning(
+                                "VSS 实时信号轮询失败: %s"
+                                "（已降频：%d 分钟内不再重试，期间沿用上一帧数据；"
+                                "后续同类失败只记 debug）",
+                                err, max(1, _cool // 60))
+                        else:
+                            _LOGGER.debug(
+                                "VSS 实时信号轮询仍失败（第 %d 次，冷却 %d 秒）: %s",
+                                self._vss_fail_streak, _cool, err)
 
 
 

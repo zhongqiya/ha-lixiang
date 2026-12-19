@@ -70,6 +70,12 @@ EVENT_NOTIFICATION = "lixiang_auto_notification"
 POLL_INTERVAL = timedelta(seconds=60)     # 通知轮询间隔
 MAX_SEEN = 500                            # 已见 requestId 上限
 
+# ★ v1.8.10：失败退避阶梯（秒）。
+#   mms-api 偶发 5xx / 网关超时时，固定 60s 重试会每次打一条
+#   「拉取服务器通知失败」，一天刷出几百条；改为逐级拉长、成功即复位，
+#   并且只对【首次失败】打 WARNING（连续失败降为 debug）。
+FAIL_BACKOFF = (120, 300, 600, 900)
+
 # ★ 默认只推送【车辆通知（预警）】—— category='vehicle'
 #   实测 notice 类里混了大量广告（新车上市/试驾邀请/代金券等），
 #   因此默认过滤掉，避免 HA 通知被广告淹没。
@@ -151,6 +157,9 @@ class _NotifyPoller:
         self._seen: set[str] = set()
         self._first_run = True
         self._unsub = None
+        # ★ v1.8.10：失败退避状态（连续失败次数 / 下次允许时间，monotonic）
+        self._fail_streak = 0
+        self._next_at = 0.0
 
     def start(self) -> None:
         self._unsub = async_track_time_interval(
@@ -171,13 +180,34 @@ class _NotifyPoller:
             _LOGGER.debug("通知轮询已停止")
 
     async def _async_poll(self, _now) -> None:
-        
+        # ★ v1.8.10：退避窗口内直接返回 —— 不发请求、不打日志
+        import time as _t
+        _mono = _t.monotonic()
+        if self._next_at and _mono < self._next_at:
+            return
+
         try:
             msgs = await self._hass.async_add_executor_job(
                 self._api.get_notifications, 1, 20, 1)
         except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("拉取服务器通知失败: %s", err)
+            self._fail_streak += 1
+            _cool = FAIL_BACKOFF[min(self._fail_streak, len(FAIL_BACKOFF)) - 1]
+            self._next_at = _mono + _cool
+            if self._fail_streak == 1:
+                _LOGGER.warning(
+                    "拉取服务器通知失败: %s（已降频：%d 秒后重试，"
+                    "后续同类失败只记 debug）", err, _cool)
+            else:
+                _LOGGER.debug("拉取服务器通知仍失败（第 %d 次，冷却 %d 秒）: %s",
+                              self._fail_streak, _cool, err)
             return
+
+        # 成功 → 复位退避
+        if self._fail_streak:
+            _LOGGER.info("服务器通知拉取已恢复（此前连续失败 %d 次）",
+                         self._fail_streak)
+        self._fail_streak = 0
+        self._next_at = 0.0
 
         _LOGGER.debug("拉到 %d 条通知", len(msgs))
         new_items = []

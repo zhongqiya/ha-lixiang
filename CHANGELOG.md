@@ -4,6 +4,62 @@
 
 ---
 
+## [1.8.10] — 2027-01-02
+
+> 启动路径彻底零网络：车辆显示名 / 车型能力表改为「先读本地缓存立即返回、网络结果后台异步补写」；
+> 运行期通知拉取与 VSS 轮询加退避降频，几十秒一刷的超时日志消失。
+
+### 修复
+
+- **启动零等待（本次核心）**：setup 段不再有任何联网探测。
+
+  - 新增启动缓存 `lixiang_auto_setup_cache_<VIN>.json`（临时文件 + `os.replace` 原子写、
+    带 `version` 与 30 天软过期），存 `model_id / vehicle_name_info / features / vehicle_config`。
+  - 读取顺序：启动缓存 → 缺失时从 `lixiang_vehicle_info.json`（`vehicle_role` 落盘的车信息，
+    自带 `modelId` / `modelName` / `vehicleNickname` / `plateNumber`）**本地派生** modelId 与显示名
+    → `get_ability(None, model_id)` 纯读 APK 内置车型表 → 显示名用能力表 desc 兜底
+    → features 由能力表推导。全程零网络。
+  - 联网探测整体挪进后台任务 `_async_setup_probe_bg`：三轮（30s / 150s / 420s），
+    每轮写盘后检查 `vehicle_name_info / features / model_id` 是否凑齐，凑齐即停。
+  - `features` 缺失时**不做**联网探测 —— `resolve_requirement` 里 `features.get(k, True)`
+    是保守保留，实体是超集而非缺失。
+- **能力表优先合并**：新增 `_merge_features(能力表, VSS实测)`。
+
+  - 踩坑：VSS 接口因 token/权限失败会整体返回 false（实测 HTTP 401），直接采信并写盘会把
+    能力表推出的 True 抹掉 —— 缓存一度被写成全 false，热启动打出「车型功能（本地缓存）: 支持=（无）」。
+  - 规则：VSS 为 True 采纳；为 False 且能力表没有该键才记 False；能力表的 True 永远保留。
+- **运行期降噪**：
+
+  - VSS 实时信号轮询失败退避 `(300, 600, 900, 1800)` 秒；冷却期内**沿用上一帧数据**
+    （原来失败会让实时实体集体 `unavailable`），日志首次 WARNING、后续 debug。
+  - 服务器通知拉取失败退避 `(120, 300, 600, 900)` 秒，同样只记首次 WARNING。
+- **附带修 `_integration_version()`**：manifest 读取改到 executor + 模块级缓存，
+  消掉每天几条 `Detected blocking call` 告警；启动时预热。
+- **修包内 `time` 撞车**（新引入的坑）：包内存在 `lixiang_auto/time.py`，任何子模块的
+  `from . import time` 都会把包属性 `time` 覆盖成那个子模块，于是模块级 `time.time()` 抛
+  `module ... has no attribute 'time'`。统一改走 `_now_ts()`（函数内绝对导入 `from time import time`）。
+
+### 实测（HA 2026.12.4，配置目录 `/config`）
+
+- 整机重启 ×3（12:48 / 12:52 / 12:57）：bootstrap 阻塞类日志 0 条、entry 稳定 `loaded`、
+  自动化 45/56 on 且持续触发（13:01:00、13:03:00 均执行）。
+- 冷/热启动日志中 `超时（>12s）` 条数 0（1.8.9 冷启动为 3 条、白等 36s）。
+- 热启动（reload 走完整 setup）：13:00:48.640 → 13:00:48.958（约 0.3s）走完，
+  日志 `车辆显示名（本地缓存）: 理想L9 Max` /
+  `车型功能（能力表+缓存）: 支持=['三排座椅','二排座椅','座椅加热','方向盘加热','哨兵模式','冰箱','远程拍照','遮阳帘','燃油']` /
+  `车型能力表: L9Max车型 (modelId=100174236664108736, 六座, 温区 16-28)`，全程零网络。
+- 降噪生效：`VSS 实时信号轮询失败 …（已降频：5 分钟内不再重试，期间沿用上一帧数据…）`、
+  `拉取服务器通知失败 …（已降频：120 秒后重试，后续同类失败只记 debug）`。
+- 说明：本轮云端 `id.lixiang.com` 整体劣化（VSS 401、任务字典 403、通知 20s 读超时），
+  实体取值因此偏低（17 有值 / 153 unknown），与本次改动无关；缓存与实体集均正常。
+
+### 已知
+
+- `li_api.py:1287` 的同步 `urllib.request.urlopen` 仍在若干 async 上下文被调用
+  （`Detected blocking call to putrequest`），留待后续版本彻底异步化。
+
+---
+
 ## [1.8.9] — 2027-01-01
 
 > 修复：setup 不再等任何网络调用，彻底解决「启用后 HA 启动卡住、全屋自动化全部失效」。

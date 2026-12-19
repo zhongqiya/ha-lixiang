@@ -71,7 +71,8 @@ _LOGGER = logging.getLogger(LOGGER_NAME)
 _JOB_CHANNEL_CONTROL_TYPES = frozenset({
     "__SCHEDULED__",    # 预约充电
     "__INSULATION__",   # 电池保温
-    "__CHARGING__",     # 充电启停（已停用，防御性保留）
+    # ★ 2026-12-19：__CHARGING__ 已移出 —— 充电启停改走 send-command 通道
+    #   （App 的权威入口，不经过 cmd/send 的 JOB 限制），实体恢复可写。
     "__SENTRY__",       # 哨兵模式（2026-10-07 起只读标注）
 })
 
@@ -233,6 +234,14 @@ SWITCHES = (
     #            controlType='2', batteryInsulation: "1"/"0"
     ("battery_insulation", "电池保温", "mdi:thermometer-lines",
      "battery_insulation", "__INSULATION__", None),
+    # ★ 2026-12-19 新增（车主：「充电卡片缺少开始充电按钮」）：
+    #   充电启停。与「预约充电」同一 cmdKey（remote_charge_control）
+    #   与同一组 cmdData，控制位换成 controlType="3" + OrderChargingSwitch。
+    #   ⚠️ 通道变了：走 **send-command**（App 权威入口，65 条命令含充电启停），
+    #      不再走 cmd/send（那条是 JOB，实测 resultCode=2009）。
+    #   状态源：charge_status（ChargeStatus == 3 → 充电中）。
+    ("charging", "充电启停", "mdi:ev-plug-ccs2",
+     "charge_status", "__CHARGING__", "充电"),
     # ★ 2026-09-24 新增（用户建议）：哨兵从两个 button 改为一个 switch
     #   状态源：sentry_switch = SettingsStatus.sentinelSwitch（可靠）
     #   命令：sentinelModeSetting {"sentinelSwitch":0/1}
@@ -646,7 +655,38 @@ class LiCarSwitch(CoordinatorEntity, SwitchEntity):
           ⚠️ 历史错误：曾用 remote_charging_start/stop 作为 cmdKey
              （这两个不存在）→ 返回 2009。已于 2026-09-24 修正。
         """
-        if self._control_type == "__SCHEDULED__":
+        if self._control_type == "__CHARGING__":
+            # ★ 2026-12-19：充电启停（开始 / 停止充电）
+            #   X 系（L 系列）：cmdKey=remote_charge_control，controlType="3"，
+            #     OrderChargingSwitch="1"/"0"；其余预约字段要带回当前值，
+            #     否则服务端会把用户已设的预约时段清空（与 __SCHEDULED__ 同理）。
+            #   M 系（理想ONE）：独立 cmdKey remote_charging_start / _stop。
+            #   ⚠️ 两条都走 send-command（App 权威入口），不走 cmd/send（JOB→2009）。
+            from .m01_state import is_m_series as _is_m_chg
+
+            if _is_m_chg(getattr(self, "_ability", None)):
+                cmd_key = ("remote_charging_start" if level != 0
+                           else "remote_charging_stop")
+                cmd_data = {}
+            else:
+                vss_c = (self.coordinator.data or {}).get("vss", {})
+
+                def _raw_c(k: str, dflt: str) -> str:
+                    sig = vss_c.get(k) or {}
+                    v = sig.get("value")
+                    return str(v).strip('"') if v is not None else dflt
+
+                cmd_key = "remote_charge_control"
+                cmd_data = {
+                    "statusControlRequest": 255,
+                    "controlType": "3",
+                    "OrderChargingSwitch": "1" if level != 0 else "0",
+                    "OrderChargingMode": _raw_c("charge_order_mode", "2"),
+                    "reserveStartTime": _raw_c("scheduled_charge_start", "23:00"),
+                    "NewReserveFinishTime": _raw_c("scheduled_charge_end", "08:00"),
+                    "isContinue": "0",
+                }
+        elif self._control_type == "__SCHEDULED__":
             # ★ 预约充电开关 —— **M 系分派**（理想ONE 专属，2026-10-18）
             #   权威依据：官方 M 系 NetApiConst.chargeAppointmentUpdate
             #     POST /ssp-as-mobile-api/v1-0/vehicles/charge-appointment-update
@@ -763,8 +803,13 @@ class LiCarSwitch(CoordinatorEntity, SwitchEntity):
             cmd_data = _custom(self._control_type, level)
 
         try:
-            res = await self.hass.async_add_executor_job(
-                self._api.send_command, cmd_key, cmd_data)
+            # ★ 2026-12-19：充电启停走 send-command（App 权威入口，无 JOB 限制）
+            if self._control_type == "__CHARGING__":
+                res = await self.hass.async_add_executor_job(
+                    self._api.send_vehicle_command, cmd_key, cmd_data)
+            else:
+                res = await self.hass.async_add_executor_job(
+                    self._api.send_command, cmd_key, cmd_data)
             self._last_result = res
             self._optimistic_on = level != 0
             # ★ 记录有效期起点

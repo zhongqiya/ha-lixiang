@@ -13,7 +13,7 @@
      · 不一致 → 自动 reload 一次（sessionStorage 记住已重载过的版本，避免死循环）。
    ★ 每次发版必须把 PKG 改成与 manifest.json 相同的版本号。 */
 (() => {
-  const PKG = "1.8.4";
+  const PKG = "1.8.5";
   const ss = (k, v) => {
     try {
       if (v === undefined) return sessionStorage.getItem(k);
@@ -2477,7 +2477,7 @@ class LixiangAppHome extends HTMLElement {
     //   替换 JS 后只要这里的前端号变了，就证明浏览器拿到了新文件。
     try {
       const _vt = root.querySelector("#v-tag");
-      const _FE = "c24";
+      const _FE = "c25";
       /* ★ 2026-12-17（用户要求）：徽标可点击 → 直接打开本集成的实体列表 */
       /* ★ 2026-12-17（车主）：点徽标进「设备」详情页，不是实体列表。
          device_id 动态取（换车/重装都不会失效），取不到时用车主给的那个兜底。 */
@@ -4007,6 +4007,16 @@ const STYLE = `
   /* 文字型值（如"低价充电"）用较小字号，避免换行 */
   .hero .m .v.txt { font-size:15px; font-weight:500; font-family:"Licium"; }
   .hero .m .l { font-size:11px; color:var(--lx-t3); margin-top:3px; }
+  /* ★ 2026-12-19 官方「充电管理」页：4 项指标下方的启停胶囊按钮 */
+  .hero .chgbtn { display:block; margin:18px auto 2px; min-width:150px;
+                  padding:11px 26px; border:0; border-radius:999px;
+                  background:var(--lx-card); color:var(--lx-t1);
+                  font-family:"Licium","LxNum",system-ui,sans-serif; font-size:15px;
+                  font-weight:500; letter-spacing:.5px; cursor:pointer;
+                  -webkit-tap-highlight-color:transparent; transition:background .18s; }
+  .hero .chgbtn:active { opacity:.75; }
+  .hero .chgbtn.on { color:var(--lx-t1); }
+  .hero .chgbtn[disabled] { opacity:.45; cursor:default; }
   .hero .bar { height:7px; border-radius:20px; background:var(--lx-line);
                overflow:hidden; margin-top:14px; }
   .hero .bar > i { display:block; height:100%; border-radius:20px;
@@ -4315,6 +4325,7 @@ class LixiangChargePage extends HTMLElement {
         <div class="m"><div class="v"><span id="m-volt">—</span><small id="u-volt">V</small></div>
           <div class="l">${I18N.volt}</div></div>
         </div>
+        <button class="chgbtn" id="chg-btn" type="button">${I18N.startCharging}</button>
       </div>
       <!-- ★ 2026-10-14 对齐官方：充电上限可拖滑杆 + 提示原文 -->
       <div class="limitbox">
@@ -4398,6 +4409,13 @@ class LixiangChargePage extends HTMLElement {
       };
       this._a11y(tgEl, I18N.appt, flip);
       tgEl.addEventListener("click", flip);
+    }
+    // ★ 2026-12-19：开始充电 / 停止充电
+    const chgBtn = this.querySelector("#chg-btn");
+    if (chgBtn) {
+      const doChg = () => this._toggleCharge();
+      this._a11y(chgBtn, I18N.startCharging, doChg);
+      chgBtn.addEventListener("click", doChg);
     }
     const teEl = this.querySelector("#end-time");
     if (teEl) {
@@ -4503,6 +4521,39 @@ class LixiangChargePage extends HTMLElement {
   }
 
   /** 轻提示（★ 2026-10-09 新增：充电口盖开合需要"已下发/失败原因"的明确反馈） */
+  /** 启停按钮状态同步：开关 on → 「停止充电」 */
+  _syncChargeBtn(isCharging) {
+    const b = this.querySelector("#chg-btn");
+    if (!b) return;
+    const eid = this._eid("charging");
+    const st = (eid && this._hass && this._hass.states) ? this._hass.states[eid] : null;
+    const on = st ? (st.state === "on") : !!isCharging;
+    b.textContent = on ? I18N.stopCharging : I18N.startCharging;
+    b.classList.toggle("on", on);
+    b.disabled = !eid;
+    b.setAttribute("aria-label", b.textContent);
+    b.title = eid ? b.textContent : "未找到「充电启停」实体（可在卡片配置里填 charging: switch.xxx）";
+  }
+
+  /** 开始 / 停止充电（switch.充电启停 → remote_charge_control controlType=3） */
+  async _toggleCharge() {
+    const eid = this._eid("charging");
+    if (!eid) { this._toast("未找到「充电启停」实体", "err"); return; }
+    const st = (this._hass && this._hass.states) ? this._hass.states[eid] : null;
+    const on = !!(st && st.state === "on");
+    const b = this.querySelector("#chg-btn");
+    if (b) b.disabled = true;
+    try {
+      await this._hass.callService("switch", on ? "turn_off" : "turn_on", { entity_id: eid });
+      this._toast(on ? "已下发停止充电" : "已下发开始充电", "ok");
+    } catch (err) {
+      const m = (err && err.message) || "未知";
+      this._toast((on ? "停止充电失败：" : "开始充电失败：") + m, "err");
+    } finally {
+      setTimeout(() => { const bb = this.querySelector("#chg-btn"); if (bb) bb.disabled = false; }, 1500);
+    }
+  }
+
   _toast(msg, kind) {
     const t = this.querySelector(".toast");
     if (!t) return;
@@ -4870,8 +4921,13 @@ class LixiangChargePage extends HTMLElement {
     //   判定复用上面的 isCharging（充电状态含「充电中」），与环形表/闪电同一口径。
     //   ⚠️ 用 style.display 而不是 hidden 属性：`.hero .metrics{display:grid}` 特异性更高，
     //      会盖掉 [hidden] 的默认 display:none（这条坑在仓库里出现过多次）。
+    // ★ 2026-12-19 车主：「缺少 4 个充电参数显示」——
+    //   上一版只在充电中显示，未插枪时整块被隐藏，看起来就是"缺了"。
+    //   官方 App 这一行是常显的（未充电时为 0 / —），改为常显。
     const mBox = q(".hero .metrics");
-    if (mBox) mBox.style.display = isCharging ? "" : "none";
+    if (mBox) mBox.style.display = "";
+    // 启停按钮文案跟随「充电启停」开关（没有实体则回退到充电状态）
+    this._syncChargeBtn(isCharging);
 
     // ★ 2026-10-14 对齐官方：环形电量表（SOC）+ 上限滑杆
     const lim = this._num(this._eid("limit") || this._eid("limit_sensor"));
@@ -13757,8 +13813,10 @@ const AUTO_BIND = {
     wltc_total:     ["总续航(WLTC)"],
     wltc_elec:      ["纯电续航(WLTC)"],
     wltc_fuel:      ["燃油续航(WLTC)"],
-    charge_voltage: ["交流充电电压", "OGC 充电电压"],
-    charge_current: ["交流充电电流", "OGC 充电电流"],
+    // ★ 2026-12-19：实体真名是「充电电压(AC)」「充电电流(AC)」，
+    //   旧别名「交流充电电压」永远匹配不到 → 充电页 4 项指标恒为「—」。
+    charge_voltage: ["充电电压(AC)", "充电电压", "交流充电电压", "OGC 充电电压"],
+    charge_current: ["充电电流(AC)", "充电电流", "交流充电电流", "OGC 充电电流"],
     battery:        ["电池电量"],
     status:         { any: ["行驶", "状态"] },            // 行驶状态
     online:         ["在线状态"],
@@ -13800,6 +13858,8 @@ const AUTO_BIND = {
     port_cover:     ["充电口盖"],
     fault_charge:   ["充电故障"],
     appointment:    ["预约充电"],
+    // ★ 2026-12-19：充电启停（开始/停止充电按钮）—— switch.py 新增实体
+    charging:       { name: "充电启停", domain: "switch" },
     month_kwh:      ["本月充电量"],
     total_kwh:      ["累计充电量"],
     /* 健康 */
@@ -13854,7 +13914,9 @@ const AUTO_BIND = {
     fuel_l:         ["本月耗油量", "耗油总量"],
     partner_days:   ["陪伴天数"],
     /* 充电页兼容别名（卡片用短名，引擎用长名）*/
-    status_charge:  ["预约充电状态", "充电状态"],
+    // ★ 2026-12-19：顺序反了会先命中「预约充电状态」（值如"未开启"），
+    //   → isCharging 恒 false → 4 项指标被当"未充电"隐藏、按钮文案也错。
+    status_charge:  ["充电状态", "预约充电状态"],
     complete:       ["充电完成状态"],
     limit:          ["充电上限"],
     mode:           ["充电模式", "预约充电模式"],

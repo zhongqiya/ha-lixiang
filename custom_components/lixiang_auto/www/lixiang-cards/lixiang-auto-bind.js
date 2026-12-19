@@ -52,8 +52,10 @@ const AUTO_BIND = {
     wltc_total:     ["总续航(WLTC)"],
     wltc_elec:      ["纯电续航(WLTC)"],
     wltc_fuel:      ["燃油续航(WLTC)"],
-    charge_voltage: ["交流充电电压", "OGC 充电电压"],
-    charge_current: ["交流充电电流", "OGC 充电电流"],
+    // ★ 2026-12-19：实体真名是「充电电压(AC)」「充电电流(AC)」，
+    //   旧别名「交流充电电压」永远匹配不到 → 充电页 4 项指标恒为「—」。
+    charge_voltage: ["充电电压(AC)", "充电电压", "交流充电电压", "OGC 充电电压"],
+    charge_current: ["充电电流(AC)", "充电电流", "交流充电电流", "OGC 充电电流"],
     battery:        ["电池电量"],
     status:         { any: ["行驶", "状态"] },            // 行驶状态
     online:         ["在线状态"],
@@ -95,6 +97,8 @@ const AUTO_BIND = {
     port_cover:     ["充电口盖"],
     fault_charge:   ["充电故障"],
     appointment:    ["预约充电"],
+    // ★ 2026-12-19：充电启停（开始/停止充电按钮）—— switch.py 新增实体
+    charging:       { name: "充电启停", domain: "switch" },
     month_kwh:      ["本月充电量"],
     total_kwh:      ["累计充电量"],
     /* 健康 */
@@ -149,7 +153,9 @@ const AUTO_BIND = {
     fuel_l:         ["本月耗油量", "耗油总量"],
     partner_days:   ["陪伴天数"],
     /* 充电页兼容别名（卡片用短名，引擎用长名）*/
-    status_charge:  ["预约充电状态", "充电状态"],
+    // ★ 2026-12-19：顺序反了会先命中「预约充电状态」（值如"未开启"），
+    //   → isCharging 恒 false → 4 项指标被当"未充电"隐藏、按钮文案也错。
+    status_charge:  ["充电状态", "预约充电状态"],
     complete:       ["充电完成状态"],
     limit:          ["充电上限"],
     mode:           ["充电模式", "预约充电模式"],

@@ -84,6 +84,9 @@ const __fontFallback = BUILTIN_FONT_BASE;
 
 const I18N = {
   title: "充电管理",          // ★ 官方标题（不是"充电"）
+  // ★ 2026-12-19：官方「充电管理」页的启停胶囊按钮
+  startCharging: "开始充电",
+  stopCharging: "停止充电",
   status: "充电状态",
   notCharging: "等待充电",   // ★ 官方文案（不是"未充电"）
   charging: "充电中",
@@ -241,6 +244,16 @@ const STYLE = `
   /* 文字型值（如"低价充电"）用较小字号，避免换行 */
   .hero .m .v.txt { font-size:15px; font-weight:500; font-family:"Licium"; }
   .hero .m .l { font-size:11px; color:var(--lx-t3); margin-top:3px; }
+  /* ★ 2026-12-19 官方「充电管理」页：4 项指标下方的启停胶囊按钮 */
+  .hero .chgbtn { display:block; margin:18px auto 2px; min-width:150px;
+                  padding:11px 26px; border:0; border-radius:999px;
+                  background:var(--lx-card); color:var(--lx-t1);
+                  font-family:"Licium","LxNum",system-ui,sans-serif; font-size:15px;
+                  font-weight:500; letter-spacing:.5px; cursor:pointer;
+                  -webkit-tap-highlight-color:transparent; transition:background .18s; }
+  .hero .chgbtn:active { opacity:.75; }
+  .hero .chgbtn.on { color:var(--lx-t1); }
+  .hero .chgbtn[disabled] { opacity:.45; cursor:default; }
   .hero .bar { height:7px; border-radius:20px; background:var(--lx-line);
                overflow:hidden; margin-top:14px; }
   .hero .bar > i { display:block; height:100%; border-radius:20px;
@@ -549,6 +562,7 @@ class LixiangChargePage extends HTMLElement {
         <div class="m"><div class="v"><span id="m-volt">—</span><small id="u-volt">V</small></div>
           <div class="l">${I18N.volt}</div></div>
         </div>
+        <button class="chgbtn" id="chg-btn" type="button">${I18N.startCharging}</button>
       </div>
       <!-- ★ 2026-10-14 对齐官方：充电上限可拖滑杆 + 提示原文 -->
       <div class="limitbox">
@@ -632,6 +646,13 @@ class LixiangChargePage extends HTMLElement {
       };
       this._a11y(tgEl, I18N.appt, flip);
       tgEl.addEventListener("click", flip);
+    }
+    // ★ 2026-12-19：开始充电 / 停止充电
+    const chgBtn = this.querySelector("#chg-btn");
+    if (chgBtn) {
+      const doChg = () => this._toggleCharge();
+      this._a11y(chgBtn, I18N.startCharging, doChg);
+      chgBtn.addEventListener("click", doChg);
     }
     const teEl = this.querySelector("#end-time");
     if (teEl) {
@@ -737,6 +758,39 @@ class LixiangChargePage extends HTMLElement {
   }
 
   /** 轻提示（★ 2026-10-09 新增：充电口盖开合需要"已下发/失败原因"的明确反馈） */
+  /** 启停按钮状态同步：开关 on → 「停止充电」 */
+  _syncChargeBtn(isCharging) {
+    const b = this.querySelector("#chg-btn");
+    if (!b) return;
+    const eid = this._eid("charging");
+    const st = (eid && this._hass && this._hass.states) ? this._hass.states[eid] : null;
+    const on = st ? (st.state === "on") : !!isCharging;
+    b.textContent = on ? I18N.stopCharging : I18N.startCharging;
+    b.classList.toggle("on", on);
+    b.disabled = !eid;
+    b.setAttribute("aria-label", b.textContent);
+    b.title = eid ? b.textContent : "未找到「充电启停」实体（可在卡片配置里填 charging: switch.xxx）";
+  }
+
+  /** 开始 / 停止充电（switch.充电启停 → remote_charge_control controlType=3） */
+  async _toggleCharge() {
+    const eid = this._eid("charging");
+    if (!eid) { this._toast("未找到「充电启停」实体", "err"); return; }
+    const st = (this._hass && this._hass.states) ? this._hass.states[eid] : null;
+    const on = !!(st && st.state === "on");
+    const b = this.querySelector("#chg-btn");
+    if (b) b.disabled = true;
+    try {
+      await this._hass.callService("switch", on ? "turn_off" : "turn_on", { entity_id: eid });
+      this._toast(on ? "已下发停止充电" : "已下发开始充电", "ok");
+    } catch (err) {
+      const m = (err && err.message) || "未知";
+      this._toast((on ? "停止充电失败：" : "开始充电失败：") + m, "err");
+    } finally {
+      setTimeout(() => { const bb = this.querySelector("#chg-btn"); if (bb) bb.disabled = false; }, 1500);
+    }
+  }
+
   _toast(msg, kind) {
     const t = this.querySelector(".toast");
     if (!t) return;
@@ -1104,8 +1158,13 @@ class LixiangChargePage extends HTMLElement {
     //   判定复用上面的 isCharging（充电状态含「充电中」），与环形表/闪电同一口径。
     //   ⚠️ 用 style.display 而不是 hidden 属性：`.hero .metrics{display:grid}` 特异性更高，
     //      会盖掉 [hidden] 的默认 display:none（这条坑在仓库里出现过多次）。
+    // ★ 2026-12-19 车主：「缺少 4 个充电参数显示」——
+    //   上一版只在充电中显示，未插枪时整块被隐藏，看起来就是"缺了"。
+    //   官方 App 这一行是常显的（未充电时为 0 / —），改为常显。
     const mBox = q(".hero .metrics");
-    if (mBox) mBox.style.display = isCharging ? "" : "none";
+    if (mBox) mBox.style.display = "";
+    // 启停按钮文案跟随「充电启停」开关（没有实体则回退到充电状态）
+    this._syncChargeBtn(isCharging);
 
     // ★ 2026-10-14 对齐官方：环形电量表（SOC）+ 上限滑杆
     const lim = this._num(this._eid("limit") || this._eid("limit_sensor"));

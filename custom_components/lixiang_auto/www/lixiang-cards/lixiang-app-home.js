@@ -7,7 +7,7 @@
      · 不一致 → 自动 reload 一次（sessionStorage 记住已重载过的版本，避免死循环）。
    ★ 每次发版必须把 PKG 改成与 manifest.json 相同的版本号。 */
 (() => {
-  const PKG = "1.8.5";
+  const PKG = "1.8.6";
   const ss = (k, v) => {
     try {
       if (v === undefined) return sessionStorage.getItem(k);
@@ -1826,7 +1826,7 @@ class LixiangAppHome extends HTMLElement {
     //   替换 JS 后只要这里的前端号变了，就证明浏览器拿到了新文件。
     try {
       const _vt = root.querySelector("#v-tag");
-      const _FE = "c25";
+      const _FE = "c26";
       /* ★ 2026-12-17（用户要求）：徽标可点击 → 直接打开本集成的实体列表 */
       /* ★ 2026-12-17（车主）：点徽标进「设备」详情页，不是实体列表。
          device_id 动态取（换车/重装都不会失效），取不到时用车主给的那个兜底。 */

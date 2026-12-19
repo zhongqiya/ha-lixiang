@@ -1142,7 +1142,9 @@ class LixiangChargePage extends HTMLElement {
     const stt = this._txt(this._eid("status_charge"));
     const done = this._txt(this._eid("complete"));
     const isCharging = stt && String(stt).includes("充电中");
-    const isDone = done && String(done).includes("完成");
+    // ★ 2026-12-19：「充电完成状态」的值是「已完成 / 未完成」，
+    //   用 includes("完成") 会把「未完成」判成已完成 → 未充电时错误显示「充电完成」。
+    const isDone = done && /完成/.test(String(done)) && !/未完成/.test(String(done));
     q("#st").textContent = isCharging ? I18N.charging : (isDone ? I18N.done : (stt || "—"));
     q("#dot").className = "dot" + (isCharging ? " on" : "");
     const fault = this._txt(this._eid("fault"));

@@ -13,7 +13,7 @@
      · 不一致 → 自动 reload 一次（sessionStorage 记住已重载过的版本，避免死循环）。
    ★ 每次发版必须把 PKG 改成与 manifest.json 相同的版本号。 */
 (() => {
-  const PKG = "1.8.5";
+  const PKG = "1.8.6";
   const ss = (k, v) => {
     try {
       if (v === undefined) return sessionStorage.getItem(k);
@@ -2477,7 +2477,7 @@ class LixiangAppHome extends HTMLElement {
     //   替换 JS 后只要这里的前端号变了，就证明浏览器拿到了新文件。
     try {
       const _vt = root.querySelector("#v-tag");
-      const _FE = "c25";
+      const _FE = "c26";
       /* ★ 2026-12-17（用户要求）：徽标可点击 → 直接打开本集成的实体列表 */
       /* ★ 2026-12-17（车主）：点徽标进「设备」详情页，不是实体列表。
          device_id 动态取（换车/重装都不会失效），取不到时用车主给的那个兜底。 */
@@ -4905,7 +4905,9 @@ class LixiangChargePage extends HTMLElement {
     const stt = this._txt(this._eid("status_charge"));
     const done = this._txt(this._eid("complete"));
     const isCharging = stt && String(stt).includes("充电中");
-    const isDone = done && String(done).includes("完成");
+    // ★ 2026-12-19：「充电完成状态」的值是「已完成 / 未完成」，
+    //   用 includes("完成") 会把「未完成」判成已完成 → 未充电时错误显示「充电完成」。
+    const isDone = done && /完成/.test(String(done)) && !/未完成/.test(String(done));
     q("#st").textContent = isCharging ? I18N.charging : (isDone ? I18N.done : (stt || "—"));
     q("#dot").className = "dot" + (isCharging ? " on" : "");
     const fault = this._txt(this._eid("fault"));
